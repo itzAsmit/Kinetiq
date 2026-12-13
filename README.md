@@ -13,7 +13,7 @@ Give Kinetiq a topic, a video link, or a local file. It listens locally, finds t
 - **FFmpeg + FFprobe** and **Deno or Node.js** (YouTube downloads need a JavaScript runtime)
   - macOS: `brew install ffmpeg deno`
   - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
-- **Python 3.9+** (`winget install Python.Python.3.12` on Windows)
+- **Python 3.9+**
 - **One AI CLI** (optional for search-only or `--brain agent`): **Claude Code**, **Codex**, **Gemini CLI**, or **OpenCode**
 - **3 GB free disk space**
 
