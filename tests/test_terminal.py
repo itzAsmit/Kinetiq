@@ -561,3 +561,75 @@ class TerminalTests(unittest.TestCase):
             self.assertEqual(cli.main(["clip", "demo"]), 1)
         self.assertIn("encoder unavailable", self.output.getvalue())
         self.assertIn("No clips saved", self.output.getvalue())
+
+    def test_analyze_current_ai_and_select_model(self):
+        home = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        (home / ".codex").mkdir()
+        (home / ".codex" / "config.toml").write_text('model = "gpt-6.3-astra"\n', encoding="utf-8")
+        (home / ".claude").mkdir()
+        (home / ".claude" / "settings.json").write_text(json.dumps({"model": "sonnet"}), encoding="utf-8")
+        (home / ".gemini").mkdir()
+        (home / ".gemini" / "settings.json").write_bytes(
+            ("\ufeff" + json.dumps({"model": {"name": "gemini-2.5-pro"}})).encode("utf-8"))
+        catalog = {"models": [{"slug": "hidden", "visibility": "hide"},
+                              {"slug": "gpt-6.2-astra", "visibility": "list", "display_name": "GPT-6.2 Astra"},
+                              {"slug": "gpt-6.1-sol", "visibility": "list", "display_name": "GPT-6.1 Sol"}]}
+        with patch.object(Path, "home", return_value=home), patch.dict(
+                os.environ, {"CODEX_SANDBOX": "1"}, clear=False), patch.object(
+                providers.shutil, "which", side_effect=lambda n: n if n in ("codex", "claude", "gemini") else None), patch.object(
+                providers.subprocess, "run", return_value=CompletedProcess([], 0, "\ufeff" + json.dumps(catalog), "")):
+            os.environ.pop("CODEX_HOME", None)
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            os.environ.pop("ANTHROPIC_MODEL", None)
+            os.environ.pop("GEMINI_MODEL", None)
+            info = providers.analyze()
+            self.assertEqual(info["host"], "codex")
+            self.assertEqual(info["active"], "codex")
+            self.assertEqual(info["configured"], {
+                "gemini": "gemini-2.5-pro",
+                "claude": "sonnet",
+                "codex": "gpt-6.3-astra",
+            })
+            self.assertEqual(info["effective_model"], "gpt-6.3-astra")
+            with patch.object(ui, "choose", side_effect=["2", "0"]):
+                picked = ui.select_model("codex", None)
+                self.assertEqual(picked, "gpt-6.2-astra")
+                self.assertEqual(providers.saved_model("codex"), "gpt-6.2-astra")
+                cleared = ui.select_model("codex", picked)
+                self.assertIsNone(cleared)
+                self.assertIsNone(providers.saved_model("codex"))
+
+    def test_saved_model_applies_to_cli_when_not_overridden(self):
+        self.fixture()
+        providers.save("codex")
+        providers.save_model("codex", "gpt-6.2-astra")
+        with patch.object(brains, "choose", return_value="codex"), patch.object(
+                brains, "picker", return_value=lambda _: "[]") as mk_picker, patch.object(
+                produce, "make", side_effect=lambda i, p, ctx, cfg, mem: dict(
+                    p, file=f"{i}.mp4", look="crop", seconds=p["end"] - p["start"])):
+            self.assertEqual(cli.main(["clip", "demo", "--keep-audio"]), 0, self.output.getvalue())
+            self.assertEqual(mk_picker.call_args.args[:2], ("codex", "gpt-6.2-astra"))
+            self.assertEqual(cli.main(["clip", "demo", "--repick", "--model", "gpt-6.1-sol"]), 0, self.output.getvalue())
+            self.assertEqual(mk_picker.call_args.args[:2], ("codex", "gpt-6.1-sol"))
+
+    def test_antigravity_cli_models_and_ask(self):
+        home = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+        (home / ".gemini" / "antigravity-cli" / "settings.json").write_text(
+            json.dumps({"model": "gemini-4-hydrogen-high"}), encoding="utf-8")
+        models_out = "Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n"
+        with patch.object(Path, "home", return_value=home), patch.object(
+                providers, "executable", side_effect=lambda n: "agy.exe" if n == "agy" else None), patch.object(
+                providers.subprocess, "run", return_value=CompletedProcess([], 0, models_out, "")):
+            os.environ.pop("ANTIGRAVITY_MODEL", None)
+            self.assertEqual(providers.configured_model("agy"), "gemini-4-hydrogen-high")
+            self.assertEqual(providers.available_models("agy"), [
+                ("gemini-4-hydrogen-high", "CLI default"),
+                ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"),
+            ])
+        with patch.object(providers, "executable", return_value="agy.exe"), patch.object(
+                brains.subprocess, "run", return_value=CompletedProcess([], 0, "[]", "")) as call:
+            self.assertEqual(brains.ask("agy", "pick moments", "gemini-4-hydrogen-high"), "[]")
+            cmd = call.call_args.args[0]
+            self.assertEqual(cmd[:5], ["agy.exe", "--model", "gemini-4-hydrogen-high", "--disable-slash-commands", "--output-format"])
+            self.assertEqual(cmd[-2:], ["-p", "pick moments"])

@@ -118,30 +118,100 @@ def choose(title, options, default=0):
                 raise EOFError
 
 
-def provider(current=None, *, startup=False):
+def _pick_provider(current=None, *, startup=False):
     names = providers.installed()
     if current and current not in names:
         console.print(f"  {providers.NAMES[current]} is no longer on PATH.", style=GOLD)
         current = None
     if current and startup:
-        return current
+        return current, False
     if not names:
         console.print("  No AI CLI found. Install and sign in to Gemini, Claude, Codex or OpenCode, "
                       "then restart Kinetiq. Stream search is still available.", style=GOLD)
-        return None
-    rows = [(str(i), providers.NAMES[name], "Current" if name == current else "Installed")
-            for i, name in enumerate(names, 1)]
+        return None, False
+    host = providers.host()
+    rows = []
+    for i, name in enumerate(names, 1):
+        tags = ["Current" if name == current else "Installed"]
+        if name == host:
+            tags.append("Active session")
+        rows.append((str(i), providers.NAMES[name], " · ".join(tags)))
     console.print("  Choose the AI tool that will rank highlights.", style=BLUE)
+    default_idx = names.index(current) if current else (names.index(host) if host in names else 0)
     selected = choose("Choose model" if startup else "Change model",
                       rows + [("q", "Skip for now" if startup else "Back", "")],
-                      names.index(current) if current else 0)
+                      default_idx)
     if selected == "q":
-        return current
+        return current, True
     chosen = names[int(selected) - 1]
     try:
         providers.save(chosen)
     except OSError as exc:
         console.print(f"  Using this choice for this session only. Could not save it: {exc}", style=GOLD)
+    return chosen, False
+
+
+def provider(current=None, *, startup=False):
+    return _pick_provider(current, startup=startup)[0]
+
+
+def ai_summary(info):
+    """Display what AI CLI and models were detected on this machine."""
+    console.print("  AI environment", style="bold " + BLUE)
+    if info["host"]:
+        console.print(f"    Active session  {providers.NAMES[info['host']]}", style=MINT)
+    if info["active"]:
+        name = providers.NAMES[info["active"]]
+        effective = info["effective_model"] or "CLI default"
+        mode = "selected" if info["selected_model"] else "CLI default"
+        console.print(f"    Current AI      {name} · {effective} ({mode})", style=MINT)
+    for cli in info["installed"]:
+        configured = info["configured"].get(cli) or "default"
+        console.print(f"    Installed       {providers.NAMES[cli]} ({configured})", style=MUTED)
+    console.print()
+
+
+def select_model(brain, current=None):
+    """Analyze models available for `brain` and let the user pick any one (or CLI default)."""
+    if not brain:
+        return None
+    configured = providers.configured_model(brain)
+    models = providers.available_models(brain)
+    if current and all(slug != current for slug, _ in models):
+        models.insert(0, (current, "Selected"))
+    default_hint = f"Use {configured}" if configured else "Use CLI setting"
+    rows = [("0", "CLI default", ("Current · " if not current else "") + default_hint)]
+    keys = [ch for ch in "123456789abdefghijklmnoprstuvwxyz" if ch != "c"]
+    entries = []
+    default_idx = 0
+    for key, (slug, hint) in zip(keys, models):
+        tags = []
+        if slug == current:
+            tags.append("Current")
+            default_idx = len(rows)
+        if hint:
+            tags.append(hint)
+        rows.append((key, slug, " · ".join(tags)))
+        entries.append((key, slug))
+    rows.append(("c", "Custom model", "Type any model name"))
+    rows.append(("q", "Keep current", ""))
+    selected = choose(f"{providers.NAMES[brain]} models", rows, default_idx)
+    if selected == "q":
+        return current
+    if selected == "0":
+        chosen = None
+    elif selected == "c":
+        console.print("  Model name [Enter to cancel] ", style="bold " + BLUE, end="")
+        typed = input().strip()
+        if not typed:
+            return current
+        chosen = typed
+    else:
+        chosen = dict(entries)[selected]
+    try:
+        providers.save_model(brain, chosen)
+    except OSError as exc:
+        console.print(f"  Using this model for this session only. Could not save it: {exc}", style=GOLD)
     return chosen
 
 

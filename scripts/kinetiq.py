@@ -109,6 +109,7 @@ def menu():
     if not installation.ensure(startup=True):
         return 0
     brain = ui.provider(providers.saved(), startup=True)
+    model = providers.saved_model(brain) if brain else None
     while True:
         active = providers.NAMES[brain] if brain else "Not selected"
         choice = ui.choose(f"Main menu  ·  AI: {active}", ui.ACTIONS)
@@ -116,7 +117,12 @@ def menu():
             return 0
         ui.console.print("  › " + ui.ACTIONS[int(choice) - 1][1], style="bold " + ui.MINT)
         if choice == "4":
-            brain = ui.provider(brain)
+            ui.ai_summary(providers.analyze(brain))
+            brain, backed_out = ui._pick_provider(brain)
+            if not backed_out and brain:
+                model = ui.select_model(brain, providers.saved_model(brain))
+            else:
+                model = providers.saved_model(brain) if brain else None
             continue
         elif choice == "5":
             if not installation.ensure(startup=False):
@@ -127,6 +133,7 @@ def menu():
                 brain = ui.provider(brain)
                 if not brain:
                     continue
+                model = providers.saved_model(brain)
             if choice == "1":
                 url = prompt("Video URL or local file path >")
                 args = ["clip", url]
@@ -144,6 +151,8 @@ def menu():
                 if focus:
                     args.append("--focus=" + focus)
                 args.extend(["--brain", brain])
+                if model:
+                    args.extend(["--model", model])
         run_interactive(args)
         ui.console.print()
 

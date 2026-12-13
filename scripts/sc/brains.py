@@ -19,18 +19,11 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from . import providers
 from .common import Problem, check_cancelled, say
 
-ORDER = ("claude", "codex", "gemini", "opencode")
-
-# Environment variables these tools set for the commands they run, used to prefer the
-# CLI of whichever agent launched us.
-HOST_HINTS = {
-    "claude": ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"),
-    "codex": ("CODEX_SANDBOX", "CODEX_MANAGED_BY_NPM", "CODEX_HOME"),
-    "gemini": ("GEMINI_CLI",),
-    "opencode": ("OPENCODE", "OPENCODE_BIN_PATH"),
-}
+ORDER = ("agy", "claude", "codex", "gemini", "opencode")
+HOST_HINTS = providers.HOST_HINTS
 
 TIMEOUT = 900
 
@@ -103,15 +96,15 @@ class SignedOut(Problem):
 
 def choose(wanted="auto"):
     if wanted and wanted != "auto":
-        if wanted != "agent" and not shutil.which(wanted):
+        if wanted != "agent" and not providers.executable(wanted):
             raise Problem(f"--brain {wanted}: the '{wanted}' command is not installed or not on "
                           f"PATH. Use --brain agent to let the current agent pick the moments.")
         return wanted
     for name, hints in HOST_HINTS.items():
-        if any(os.environ.get(h) for h in hints) and shutil.which(name):
+        if any(os.environ.get(h) for h in hints) and providers.executable(name):
             return name
     for name in ORDER:
-        if shutil.which(name):
+        if providers.executable(name):
             return name
     return "agent"
 
@@ -127,7 +120,7 @@ def _child_env():
 
 def _call(cmd, stdin_text=None, cwd=None):
     check_cancelled()
-    exe = shutil.which(cmd[0]) or cmd[0]
+    exe = providers.executable(cmd[0]) or cmd[0]
     try:
         proc = subprocess.run([exe, *cmd[1:]], input=stdin_text, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=TIMEOUT,
@@ -164,6 +157,18 @@ def _call(cmd, stdin_text=None, cwd=None):
 def ask(brain, prompt, model=None, scratch: Optional[Path] = None):
     """Send one prompt, return the raw text reply."""
     scratch = scratch or Path(tempfile.gettempdir())
+    if brain == "agy":
+        base = ["agy", *(["--model", model] if model else []), "--disable-slash-commands",
+                "--output-format", "text"]
+        if len(prompt) <= 24000:
+            return _call([*base, "-p", prompt], cwd=str(scratch))
+        task = scratch / f"agy_task_{os.getpid()}_{id(prompt)}.txt"
+        task.write_text(prompt, encoding="utf-8")
+        try:
+            return _call([*base, "-p", f"Read the file {task} and do exactly what it asks. "
+                          "Reply with only the JSON array it asks for"], cwd=str(scratch))
+        finally:
+            task.unlink(missing_ok=True)
     if brain == "claude":
         return _call(["claude", "-p", *(["--model", model] if model else [])], prompt)
     if brain == "codex":

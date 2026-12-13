@@ -14,7 +14,7 @@ Give Kinetiq a topic, a video link, or a local file. It listens locally, finds t
   - macOS: `brew install ffmpeg deno`
   - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
 - **Python 3.9+**
-- **One AI CLI** (optional for search-only or `--brain agent`): **Claude Code**, **Codex**, **Gemini CLI**, or **OpenCode**
+- **One AI CLI** (optional for search-only or `--brain agent`): **Antigravity (`agy`)**, **Claude Code**, **Codex**, **Gemini CLI**, or **OpenCode**
 - **3 GB free disk space**
 
 ## Installation
@@ -54,7 +54,7 @@ Run `kinetiq` (or `python scripts/kinetiq.py` from a cloned repo) to open the ma
 - **`1` · Clip a video or stream** — Paste a URL or local file path, choose clip count and optional AI focus
 - **`2` · Find streams** — Search by topic and number of streams
 - **`3` · Find and clip** — Search by topic and render clips automatically
-- **`4` · Change model** — Switch your saved AI CLI (`Gemini`, `Claude`, `Codex`, `OpenCode`)
+- **`4` · Change model** — Switch your saved AI CLI (`Antigravity`, `Claude`, `Codex`, `OpenCode`) and pick any available model
 - **`5` · Check & repair** — Check tools, Whisper models, GPU, and hardware encoder (or install missing items)
 - **`Q` · Quit** — Exit Kinetiq
 
@@ -70,7 +70,7 @@ kinetiq clip --find --topic "Fortnite" --count 5
 ```
 
 - **`find` flags**: `--topic`, `--keywords`, `--count` (default `8`), `--when hour|today|week|month`, `--search`, `--cookies`
-- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|claude|codex|gemini|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
+- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|gemini|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
 
 ## Settings & folders
 

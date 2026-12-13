@@ -90,13 +90,16 @@ def doctor():
     ok &= packages_ready and models_ready
     ok &= bool(js)
     for b in brains.ORDER:
-        check(f"{b} CLI", shutil.which(b), optional=True)
+        check(f"{b} CLI", providers.executable(b), optional=True)
     check("Face model", (MODELS / "face_yunet.onnx").exists(), optional=True)
     preferred = providers.saved()
     if preferred and preferred not in providers.installed():
         ui.console.print(f"  {providers.NAMES[preferred]} unavailable. Choose Change model.", style=ui.GOLD)
     else:
-        ui.console.print(f"\n  Default AI  {preferred or brains.choose('auto')}  (sign-in not tested)")
+        active_ai = preferred or brains.choose("auto")
+        active_model = providers.saved_model(active_ai) or providers.configured_model(active_ai)
+        suffix = f" ({active_model})" if active_model else ""
+        ui.console.print(f"\n  Default AI  {active_ai}{suffix}  (sign-in not tested)")
     ui.console.print(f"  GPU         {ui.gpu()}")
     if shutil.which("ffmpeg"):
         enc = produce.video_encoder(True)
@@ -154,8 +157,12 @@ def main(argv):
             except (ValueError, AssertionError):
                 raise Problem("--cam needs four numbers: x,y,w,h") from None
         opts.brain_resolved = brains.choose(opts.brain)
+        if not opts.model and opts.brain_resolved != "agent":
+            opts.model = providers.saved_model(opts.brain_resolved)
+        shown_model = opts.model or providers.configured_model(opts.brain_resolved)
+        ai_label = f"{opts.brain_resolved} ({shown_model})" if shown_model else opts.brain_resolved
         ui.console.rule("Kinetiq  /  Processing", style=ui.BLUE)
-        ui.console.print(f"  AI  {opts.brain_resolved}   ·   Whisper  CPU   ·   "
+        ui.console.print(f"  AI  {ai_label}   ·   Whisper  CPU   ·   "
                          f"Video  {produce.video_encoder(opts.fast)}", style=ui.MINT)
         ui.console.print(f"  GPU  {ui.gpu()}\n", style=ui.MUTED)
 
