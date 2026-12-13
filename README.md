@@ -6,6 +6,8 @@ Local-first · Open-source · macOS and Windows
 
 Give Kinetiq a topic, a video link, or a local file. It listens locally, finds the best moments with your AI CLI, downloads only the clip windows in the best available HD quality, and renders 9:16 Shorts/Reels/TikToks with captions and `POSTING.md`.
 
+![Kinetiq CLI](assets/Screenshot%202026-12-14%20032847.png)
+
 ## What you need
 
 - **FFmpeg + FFprobe** and **Deno or Node.js** (YouTube downloads need a JavaScript runtime)
