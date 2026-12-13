@@ -1,0 +1,563 @@
+"""Offline CLI checks. Run with Kinetiq's private Python via unittest discover -s tests."""
+
+import io
+import json
+import os
+import signal
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+import readchar
+from rich.console import Console
+
+from scripts import kinetiq, sc
+from scripts.sc import listen, subs
+from scripts.sc import brains, cli, highlights, installation, media, pipeline, produce, providers, settings, transfer, terminal as ui
+from scripts.sc.common import Problem, cancelled
+
+
+class CaptionTests(unittest.TestCase):
+    def test_hinglish_keeps_spoken_words_and_latin_names(self):
+        self.assertEqual(subs.roman_hindi("अरे भाई! क्या हो रहा है? Hello, Lucia!"),
+                         "arre bhai! kya ho raha hai? Hello, Lucia!")
+        self.assertEqual(subs.roman_hindi("मुझे नहीं पता।"), "mujhe nahi pata.")
+
+    def test_intervals_do_not_overlap_or_freeze(self):
+        words = [dict(s=0, e=7, w="Hello"), dict(s=7, e=7, w="bad"),
+                 dict(s=7, e=7.5, w="one"), dict(s=7.25, e=7.8, w="two"),
+                 dict(s=7.25, e=7.8, w="two"), dict(s=7.9, e=9, w="end")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = subs.write(words, 8, Path(tmp) / "test.ass", settings.DEFAULTS)
+            events = [line.split(",")[1:3] for line in path.read_text("utf8").splitlines()
+                      if line.startswith("Dialogue:")]
+        self.assertEqual(len(events), 4)
+        self.assertLess(events[0][1], "0:00:01.50")
+        self.assertEqual(events[-1][1], "0:00:08.00")
+        self.assertTrue(all(a < b for a, b in events))
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(events, events[1:])))
+
+    def test_short_windows_preserve_clip_relative_time(self):
+        import numpy as np
+        samples = np.zeros(14 * listen.RATE, dtype=np.float32)
+        def fake(model, samples, language, offset, **kwargs):
+            self.assertTrue(kwargs["hinglish"])
+            return [dict(s=offset, e=offset + .5, w="भाई")], "hi"
+        with patch.object(listen, "transcribe", side_effect=fake), patch.object(
+                installation, "model_ready", return_value=True):
+            words = listen.caption_words(samples, "hi", settings.DEFAULTS, lambda _: None)
+        self.assertEqual([w["w"] for w in words], ["bhai", "bhai"])
+        self.assertGreaterEqual(words[1]["s"], 6)
+
+    def test_non_hindi_and_native_script_opt_out(self):
+        for lang, text, enabled in [("es", "Hola", True), ("hi", "भाई", False)]:
+            original = [dict(s=0, e=.5, w=text)]
+            cfg = dict(settings.DEFAULTS, hinglish=enabled)
+            with patch.object(listen, "transcribe", return_value=(original, lang)):
+                self.assertEqual(listen.caption_words([], lang, cfg, lambda _: None), original)
+
+
+class TerminalTests(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.output = io.StringIO()
+        self.stack.enter_context(patch.dict(os.environ, {"TERM": "xterm-256color"}))
+        self.console = Console(file=self.output, width=88, force_terminal=True, color_system=None,
+                               highlight=False, markup=False, legacy_windows=False, force_interactive=True)
+        self.stack.enter_context(patch.object(ui, "console", self.console))
+        home = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.stack.enter_context(patch.object(providers, "PREFERENCE", home / "provider.txt"))
+
+    def test_arrows_and_branding(self):
+        self.stack.enter_context(patch.object(providers, "installed", return_value=["gemini", "claude", "codex"]))
+        ui.banner()
+        with patch.object(sys.stdin, "isatty", return_value=True), patch.object(
+            readchar, "readkey", side_effect=[readchar.key.UP, "\r", readchar.key.DOWN,
+                                             readchar.key.DOWN, "\r", "5"]
+        ):
+            self.assertEqual(ui.choose("Main menu", ui.ACTIONS), "q")
+            self.assertEqual(ui.provider(), "codex")
+            self.assertEqual(ui.choose("Main menu", ui.ACTIONS), "5")
+        self.assertIn("Turn hours into highlights.", self.output.getvalue())
+        self.assertIn("Local-first · Open-source · CLI-native", self.output.getvalue())
+        self.assertIn("~ Made with 💖 by Asmit !!", self.output.getvalue())
+
+    def test_kinetiq_brand_and_legacy_install(self):
+        from scripts.sc.paths import preferred_directory
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.assertEqual(cli.parser().prog, "kinetiq")
+        def selected():
+            return preferred_directory(root, "Kinetiq", "FrameNexus", "ClipKit")
+
+        self.assertEqual(selected(), root / "Kinetiq")
+        (root / "ClipKit").mkdir()
+        self.assertEqual(selected(), root / "ClipKit")
+        (root / "FrameNexus").mkdir()
+        self.assertEqual(selected(), root / "FrameNexus")
+        (root / "Kinetiq").mkdir()
+        self.assertEqual(selected(), root / "Kinetiq")
+
+    def test_kinetiq_banner_widths(self):
+        for width, expected in [(80, "██╗  ██╗██╗███╗"), (42, "█   █ ███ █   █"), (29, "Kinetiq")]:
+            output = io.StringIO()
+            with patch.object(ui, "console", Console(file=output, width=width, color_system=None)):
+                ui.banner()
+            self.assertIn(expected, output.getvalue())
+
+    def test_provider_persists_and_can_be_overridden(self):
+        with patch.object(providers.shutil, "which", side_effect=lambda name: name in ("codex", "opencode")):
+            self.assertEqual(providers.installed(), ["codex", "opencode"])
+            with patch.object(ui, "choose", side_effect=["1", "2", "q"]) as menu:
+                self.assertEqual(ui.provider(startup=True), "codex")
+                self.assertEqual(ui.provider(providers.saved(), startup=True), "codex")
+                self.assertEqual(menu.call_count, 1)
+                self.assertEqual(ui.provider("codex"), "opencode")
+                self.assertEqual(ui.provider("opencode"), "opencode")
+        self.assertEqual(cli.parser().parse_args(["clip"]).brain, "opencode")
+        self.assertEqual(cli.parser().parse_args(["clip", "--brain", "codex"]).brain, "codex")
+        self.assertEqual(providers.saved(), "opencode")
+
+    def test_provider_removed_or_none_installed(self):
+        providers.save("codex")
+        with patch.object(providers, "installed", return_value=[]), patch.object(ui, "choose") as menu:
+            self.assertIsNone(ui.provider(providers.saved(), startup=True))
+            menu.assert_not_called()
+        with patch.object(providers, "installed", return_value=["gemini"]), patch.object(
+                ui, "choose", return_value="1"):
+            self.assertEqual(ui.provider(providers.saved(), startup=True), "gemini")
+        self.assertEqual(providers.saved(), "gemini")
+
+    def test_ready_needs_no_confirmation(self):
+        with patch.object(installation, "inspect_install", return_value={}), patch.object(
+                ui, "choose") as choose, patch.object(installation, "repair") as repair:
+            self.assertTrue(installation.ensure(startup=True))
+            choose.assert_not_called()
+            repair.assert_not_called()
+
+    def test_repair_then_recheck(self):
+        issue = {"models": "Whisper base"}
+        with patch.object(installation, "inspect_install", side_effect=[issue, {}]) as check, patch.object(
+                ui, "choose", return_value="1"), patch.object(installation, "repair") as repair:
+            self.assertTrue(installation.ensure(startup=True))
+            repair.assert_called_once_with(issue)
+            self.assertEqual(check.call_count, 2)
+
+    def test_failed_repair_stays_in_check(self):
+        with patch.object(installation, "inspect_install", return_value={"node": "Node.js"}), patch.object(
+                ui, "choose", side_effect=["1", "q"]), patch.object(
+                installation, "repair", side_effect=OSError("cannot install")):
+            self.assertFalse(installation.ensure(startup=False))
+            self.assertIn("cannot install", self.output.getvalue())
+
+    def test_only_missing_video_components_trigger_setup(self):
+        with patch.object(installation, "install_system") as system, patch.object(
+                installation.subprocess, "run") as run:
+            installation.repair({"ffmpeg": "ffprobe"})
+            system.assert_called_once_with("ffmpeg")
+            run.assert_not_called()
+            installation.repair({"packages": "OpenCV"})
+            self.assertEqual(run.call_args.args[0][-1], "--repair")
+            system.assert_called_once_with("ffmpeg")
+
+    def test_no_provider_search_only(self):
+        with patch.object(installation, "inspect_install", return_value={"ai": "AI CLI"}), patch.object(
+                ui, "choose", return_value="3"), patch.object(installation, "repair") as repair:
+            self.assertTrue(installation.ensure(startup=True))
+            repair.assert_not_called()
+
+    def test_live_counts(self):
+        with ui.progress() as display:
+            job = ui.StreamProgress(display, 1)
+            job.begin("3/5  Transcribe")
+            job.update(1, 2)
+            display.refresh()
+            self.assertEqual(display.tasks[0].percentage, 50)
+            job.transfer("Fetch video 1/2", None)
+            self.assertFalse(display.tasks[0].visible)
+            self.assertIsNone(display.tasks[1].total)
+            job.transfer("Fetch video 1/2", 0.23)
+            self.assertEqual(display.tasks[1].percentage, 23)
+            job.detail("Captions")
+            self.assertEqual(len(display.tasks), 1)
+            self.assertTrue(display.tasks[0].visible)
+            self.assertEqual(display.tasks[0].percentage, 50)
+            job.begin("4/5  Rank")
+            self.assertIsNone(display.tasks[0].total)
+            job.close()
+            self.assertFalse(display.tasks)
+        self.assertIn("1/2", self.output.getvalue())
+
+    def test_transfer_progress_uses_bytes_and_media_time(self):
+        meter = transfer.Meter(duration=20)
+        meter.feed("out_time_us=5000000")
+        meter.feed("total_size=1500000")
+        text, fraction = meter.status("Fetch", meter.started + 2)
+        self.assertEqual(fraction, 0.25)
+        self.assertIn("1.5 MB", text)
+        before = meter.changed
+        meter.feed("out_time_us=5000000")
+        meter.feed("ERROR: retrying https://example.com/signed-private-link")
+        self.assertEqual(meter.changed, before)
+        self.assertNotIn("signed-private-link", str(meter.errors))
+        native = transfer.Meter()
+        native.feed("FN 3000 NA 5000")
+        self.assertEqual(native.status("Audio", native.started + 1)[1], 0.6)
+
+    def test_stalled_attempt_stops_its_process(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        with patch.object(transfer.subprocess, "Popen") as popen, patch.object(
+                transfer, "IDLE_SECONDS", 0), patch.object(transfer, "_stop") as stop:
+            popen.return_value.poll.return_value = None
+            with self.assertRaisesRegex(Problem, "No download progress"):
+                transfer.download(["yt-dlp"], root, "Fetch video", None)
+            stop.assert_called_once_with(popen.return_value)
+
+    def test_interrupt_does_not_retry_or_start_clip_two(self):
+        root = self.fixture()
+        answer = json.dumps([dict(start=4, end=26, score=75), dict(start=54, end=76, score=95)])
+        def interrupted(*args, **kwargs):
+            transfer.Meter().feed("ERROR: Interrupted by user")
+        with patch.object(brains, "ask", return_value=answer), patch.object(
+                transfer, "download", side_effect=interrupted) as download, patch.object(
+                sys, "stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(cli.main(["clip", "demo", "--clips", "2"]), 130)
+        download.assert_called_once()
+        self.assertIn("Stopped", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+        self.assertNotIn("clip 2:", self.output.getvalue())
+        self.assertNotIn("All renders failed", self.output.getvalue())
+        self.assertFalse(cancelled.is_set())
+        self.assertTrue(list((root / "cache").rglob("audio.webm")))
+        self.assertTrue(list((root / "cache").rglob("*.answer.json")))
+
+    def test_child_interrupt_restores_console_handler(self):
+        before = signal.getsignal(signal.SIGINT)
+        with patch.object(kinetiq.subprocess, "call", side_effect=KeyboardInterrupt):
+            self.assertEqual(kinetiq.run_child(["test"]), 130)
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_cached_youtube_audio_skips_second_remote_audio(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        def fetch(cmd, folder, *args, **kwargs):
+            self.assertNotIn("+ba", cmd[cmd.index("-f") + 1])
+            (folder / "source.mp4").write_bytes(b"video only")
+        info = dict(width=1920, height=1080, has_audio=False, duration=30)
+        with patch.object(transfer, "download", side_effect=fetch) as download, patch.object(
+                media, "probe", return_value=info):
+            args = ("https://youtu.be/test", [], 15, 45, root / "slice.mp4", 1080)
+            for _ in range(2):
+                path, full = media.video_slice(*args, cached_audio=True)
+                self.assertFalse(full)
+                self.assertEqual(path.read_bytes(), b"video only")
+            download.assert_called_once()
+
+    def test_retry_preserves_hd_then_size_limited_direct(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        attempts = []
+        def fetch(cmd, folder, label, progress, **kwargs):
+            attempts.append(cmd)
+            if len(attempts) < 3:
+                (folder / "source.mp4.part").write_bytes(b"partial")
+                raise Problem("No download progress")
+            (folder / "source.mp4").write_bytes(b"whole")
+
+        info = dict(width=1920, height=1080, has_audio=True, duration=80)
+        with patch.object(transfer, "download", side_effect=fetch), patch.object(
+                media, "probe", return_value=info):
+            path, full = media.video_slice("https://youtu.be/test", [], 20, 50,
+                                           root / "slice.mp4", resolution=1080)
+        self.assertTrue(full)
+        self.assertEqual(list(root.iterdir()), [path])
+        self.assertIn("--download-sections", attempts[0])
+        for cmd in attempts:
+            fmt = cmd[cmd.index("-f") + 1]
+            self.assertTrue(all("[height>=?1080]" in part for part in fmt.split("/")))
+            self.assertIn("res,fps,br", cmd)
+        self.assertNotIn("--download-sections", attempts[2])
+        self.assertIn("--max-filesize", attempts[2])
+        self.assertTrue(all("--cookies-from-browser" not in cmd for cmd in attempts))
+
+    def test_selects_best_resolution_and_rejects_sd(self):
+        meta = {"video_sizes": [[640, 360], [1280, 720], [1920, 1080], [3840, 2160]]}
+        self.assertEqual(media.hd_target(meta, settings.DEFAULTS["video_height"]), 2160)
+        self.assertEqual(media.hd_target(meta, 1080), 1080)
+        self.assertEqual(media.hd_target({"video_sizes": [[1080, 1920]]}, None), 1080)
+        self.assertEqual(media.hd_target({}, None), 720)
+        with self.assertRaisesRegex(Problem, "Only 360p"):
+            media.hd_target({"video_sizes": [[640, 360]]}, None)
+
+    def test_low_resolution_cache_and_downloads_are_refused(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        dest = root / "slice.mp4"
+        dest.write_bytes(b"old")
+        def fetch(cmd, folder, *args, **kwargs):
+            (folder / "source.mp4").write_bytes(b"low")
+        for height, target in [(360, 720), (720, 1080)]:
+            info = dict(width=1280, height=height, has_audio=True, duration=90)
+            with patch.object(media, "probe", return_value=info), patch.object(
+                    transfer, "download", side_effect=fetch) as download:
+                with self.assertRaisesRegex(Problem, "below the requested"):
+                    media.video_slice("https://example.org/test", [], 10, 30, dest, resolution=target)
+                self.assertEqual(download.call_count, 3)
+            self.assertEqual(dest.read_bytes(), b"old")
+            self.assertFalse((root / "direct.mp4").exists())
+
+    def test_access_errors_and_live_sources_skip_direct(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        for reason, live, count in [("HTTP 429", False, 1), ("stalled", True, 2)]:
+            with patch.object(transfer, "download", side_effect=Problem(reason)) as fetch:
+                with self.assertRaises(media.YouTubeAccess if not live else Problem):
+                    media.video_slice("https://youtu.be/test", [], 10, 40,
+                                      root / "slice.mp4", 1080, live=live)
+                self.assertEqual(fetch.call_count, count)
+
+    def test_auto_encoder_and_cpu_override(self):
+        self.assertTrue(cli.parser().parse_args(["clip", "demo"]).fast)
+        self.assertTrue(cli.parser().parse_args(["clip", "demo", "--fast"]).fast)
+        self.assertFalse(cli.parser().parse_args(["clip", "demo", "--cpu"]).fast)
+        self.assertEqual(produce.video_encoder(False), "libx264")
+
+    def fixture(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        block = {"length": 120, "words": [{"s": i, "e": i + 0.8, "w": "hello"}
+                                          for i in range(120)], "volume": [-21] * 120}
+        self.stack.enter_context(patch.object(pipeline, "CACHE", root / "cache"))
+        self.stack.enter_context(patch.object(pipeline, "OUTPUT", root / "out"))
+        for name in ("demo", "second"):
+            work = pipeline.work_dir(name)
+            (work / "blocks").mkdir()
+            (work / "blocks" / "0000.json").write_text(json.dumps(block))
+            (work / "audio.webm").touch()
+            (work / "meta.json").write_text(json.dumps({"name": name, "title": "Demo [red]",
+                                                      "video_sizes": [[1920, 1080]], "_at": time.time()}))
+        self.stack.enter_context(patch.object(pipeline, "probe", return_value={"duration": 120}))
+        self.stack.enter_context(patch.object(pipeline.listen, "chat_speed", return_value=[]))
+        self.stack.enter_context(patch.object(ui, "gpu", return_value="Test adapter"))
+        self.stack.enter_context(patch.object(produce, "video_encoder", return_value="libx264"))
+        self.stack.enter_context(patch.object(brains, "choose", return_value="claude"))
+        self.stack.enter_context(patch.object(settings, "load", return_value=settings.DEFAULTS))
+        self.stack.enter_context(patch("scripts.sc.common.need"))
+        self.stack.enter_context(patch.object(media, "run", side_effect=AssertionError("network")))
+        return root
+
+    def test_flat_output_folders(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "Kinetiq Outputs"
+        self.assertEqual(pipeline.video_folder(root, "GTA 😈 | VI"), root / "GTA 😈 _ VI")
+        self.assertEqual(pipeline.video_folder(root, "GTA 😈 | VI"), root / "GTA 😈 _ VI (2)")
+        self.assertEqual(pipeline.video_folder(root, ".."), root / "Video")
+        self.assertEqual(pipeline.video_folder(root, "CON"), root / "_CON")
+
+    def test_cutoff_is_per_video_and_best_always_survives(self):
+        def scores(values, threshold=settings.DEFAULTS["min_score"]):
+            picks = [dict(start=i * 30, end=i * 30 + 20, score=s) for i, s in enumerate(values)]
+            return [p["score"] for p in highlights.best(picks, 3, threshold)]
+
+        self.assertEqual(scores([60, 80, 59]), [60, 80])
+        self.assertEqual(scores([24, 32, 23]), [24, 32])
+        self.assertEqual(scores([10, 9]), [10])
+        self.assertEqual(scores([5, 7, 6]), [7])
+        self.assertEqual(scores([9, 10], 40), [10])
+
+    def test_reselect_cached_answers_without_calling_provider(self):
+        work = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        heard = {"words": [dict(s=i, e=i + 0.8, w="hello") for i in range(120)]}
+        video = dict(title="Demo", name="Creator", topic="test")
+        answer = json.dumps([dict(start=4, end=26, score=10), dict(start=54, end=76, score=12)])
+        with patch.object(brains, "ask", return_value=answer) as ask:
+            cfg = dict(settings.DEFAULTS, clips=1)
+            first = highlights.pick(heard, [], [], 0, 120, work, cfg, video, "codex")
+            self.assertEqual([c["score"] for c in first], [12])
+            cfg["clips"] = 2
+            second = highlights.pick(heard, [], [], 0, 120, work, cfg, video, "codex")
+            self.assertEqual([c["score"] for c in second], [10, 12])
+            ask.assert_called_once()
+
+    def test_empty_ranking_renders_one_unranked_clip(self):
+        root = self.fixture()
+        def render(i, pick, ctx, cfg, memory):
+            ctx["outdir"].mkdir(parents=True, exist_ok=True)
+            return dict(pick, file=f"{i}.mp4", look="crop", seconds=pick["end"] - pick["start"])
+
+        with patch.object(brains, "ask", return_value="[]"), patch.object(
+            produce, "make", side_effect=render
+        ) as make:
+            self.assertEqual(cli.main(["clip", "demo"]), 0, self.output.getvalue())
+        make.assert_called_once()
+        self.assertIn("Unranked", self.output.getvalue())
+        sheet = next((root / "out").rglob("POSTING.md")).read_text(encoding="utf-8")
+        self.assertIn("Unranked", sheet)
+
+    def test_sparse_speech_fallback_respects_section(self):
+        words = [dict(s=i, e=i + 0.5, w="hello") for i in [61, 112, 114, 118]]
+        pick = highlights.speech_fallback(words, 60, 120, settings.DEFAULTS)
+        self.assertEqual((pick["start"], pick["end"]), (90, 120))
+        self.assertIsNone(pick["score"])
+        with self.assertRaises(Problem):
+            highlights.speech_fallback([], 60, 120, settings.DEFAULTS)
+
+    def test_parallel_results_rank_by_score(self):
+        root = self.fixture()
+        def render(i, pick, ctx, cfg, memory):
+            ctx["detail"]("Encoding")
+            ctx["outdir"].mkdir(parents=True, exist_ok=True)
+            return dict(pick, file=f"{i}.mp4", look="crop", seconds=22)
+
+        answer = json.dumps([dict(start=4, end=26, title="Earlier", score=75),
+                             dict(start=54, end=76, title="Best", score=98)])
+        with patch.object(brains, "ask", return_value=answer), patch.object(
+            produce, "make", side_effect=render
+        ):
+            self.assertEqual(cli.main(["clip", "demo", "second"]), 0)
+        text = self.output.getvalue()
+        self.assertIn("4 saved", text)
+        self.assertLess(text.index("Best"), text.index("Earlier"))
+        self.assertEqual(len(list((root / "out").rglob("clips.json"))), 2)
+        self.assertEqual({p.name for p in (root / "out").iterdir()}, {"Demo [red]", "Demo [red] (2)"})
+
+    def test_source_paths_and_links(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        path = root / "Local video 😈.mp4"
+        path.touch()
+        for raw in (str(path), f'  "{path}" ', f"'{path}'"):
+            self.assertEqual(media.source(raw), path.resolve())
+        url = "https://example.com/watch/video.mp4"
+        self.assertEqual(media.source(f'"{url}"'), url)
+        with self.assertRaisesRegex(Problem, "not found"):
+            media.source(str(root / "missing.mp4"))
+        with self.assertRaisesRegex(Problem, "folder"):
+            media.source(str(root))
+
+    def test_youtube_access_messages(self):
+        link = "https://youtu.be/0r7M6YgQNQ4?si=example"
+        for reason, expected in [
+            ("Sign in to confirm you’re not a bot", "bot check"),
+            ("Sign in to confirm your age", "age verification"),
+            ("Sign in to confirm your identity", "requires sign-in"),
+            ("HTTP Error 429: Too Many Requests", "rate-limiting"),
+        ]:
+            exc = media.friendly(Problem(reason), link)
+            self.assertIsInstance(exc, media.YouTubeAccess)
+            self.assertIn(expected, str(exc))
+        self.assertNotIsInstance(media.friendly(Problem("not a bot"), "https://youtube.com.example.org"),
+                                 media.YouTubeAccess)
+
+    def test_youtube_retry_is_opt_in_and_preserves_settings(self):
+        args = ["clip", "https://youtu.be/example", "--clips", "2", "--brain", "codex"]
+        self.stack.enter_context(patch.dict(sys.modules, {"sc": sc, "sc.cli": cli}))
+        with patch.object(ui, "choose", side_effect=["1", "q"]), patch.object(
+                kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
+            kinetiq.run_interactive(args)
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.args[0][2:], args)
+        with patch.object(ui, "choose", side_effect=["2", "q"]), patch.object(
+                kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
+            kinetiq.run_interactive(args)
+            self.assertEqual(run.call_count, 1)
+        with patch.object(ui, "choose", side_effect=["2", "3", "1"]), patch.object(
+                kinetiq.subprocess, "call", side_effect=[4, 4, 0]) as run:
+            kinetiq.run_interactive(args)
+            self.assertEqual(run.call_args_list[1].args[0][2:], args + ["--cookies", "firefox"])
+            self.assertEqual(run.call_args_list[2].args[0][2:], args)
+        with patch.object(ui, "choose", return_value="3"), patch.object(
+                kinetiq, "prompt", return_value=f'"{Path(__file__).resolve()}"'), patch.object(
+                kinetiq.subprocess, "call", side_effect=[4, 0]) as run:
+            kinetiq.run_interactive(args)
+            self.assertEqual(run.call_args.args[0][2:], ["clip", str(Path(__file__).resolve()), *args[2:]])
+
+    def test_youtube_access_exit(self):
+        self.fixture()
+        with patch.object(media, "metadata", side_effect=media.YouTubeAccess("bot check")):
+            self.assertEqual(cli.main(["clip", "https://youtu.be/example"]), cli.YOUTUBE_ACCESS_EXIT)
+        self.assertIn("bot check", self.output.getvalue())
+
+    def test_local_file_is_not_downloaded_or_deleted(self):
+        root = self.fixture()
+        path = root / "My game 😈.mp4"
+        path.write_bytes(b"original")
+        info = {"duration": 120, "width": 1280, "height": 720, "fps": 30, "has_audio": True}
+        pick = dict(start=12, end=34, title="", type="reaction", score=90)
+        encoders = []
+        def encode(cmd, **kwargs):
+            encoders.append(cmd[cmd.index("-c:v") + 1])
+            if encoders[-1] == "h264_qsv":
+                raise Problem("encoder busy")
+            self.assertEqual(cmd[cmd.index("-i") + 1], str(path.resolve()))
+            self.assertEqual(cmd[cmd.index("-ss") + 1], "12.000")
+            (Path(kwargs["cwd"]) / cmd[-1]).write_bytes(b"render")
+
+        for method in ("metadata", "audio", "video_slice"):
+            self.stack.enter_context(patch.object(media, method, side_effect=AssertionError(method)))
+        self.stack.enter_context(patch.object(pipeline, "probe", return_value=info))
+        self.stack.enter_context(patch.object(produce, "probe", return_value=info))
+        self.stack.enter_context(patch.object(pipeline.listen, "scan", return_value={"volume": []}))
+        self.stack.enter_context(patch.object(pipeline.highlights, "pick", return_value=[pick]))
+        self.stack.enter_context(patch.object(produce, "decode"))
+        self.stack.enter_context(patch.object(produce.listen, "transcribe", return_value=([], "en")))
+        self.stack.enter_context(patch.object(produce.frame, "plan", return_value=("graph", "crop", None)))
+        self.stack.enter_context(patch.object(produce, "run", side_effect=encode))
+        self.stack.enter_context(patch.object(produce, "video_encoder", return_value="h264_qsv"))
+        self.stack.enter_context(patch.object(produce, "check_image"))
+        self.assertEqual(cli.main(["clip", f'"{path}"']), 0, self.output.getvalue())
+        self.assertEqual(path.read_bytes(), b"original")
+        self.assertEqual(encoders, ["h264_qsv", "libx264"])
+        self.assertTrue((root / "out" / path.stem / "01_reaction.mp4").is_file())
+        sheet = next((root / "out").rglob("POSTING.md")).read_text(encoding="utf-8")
+        self.assertIn(path.name, sheet)
+        self.assertNotIn(str(root), sheet)
+
+    def test_claude_settings_failure(self):
+        self.fixture()
+        result = CompletedProcess([], 1, "", "These settings files did not load\nsettings.json line 4")
+        with patch.object(brains.subprocess, "run", return_value=result) as call:
+            self.assertEqual(cli.main(["clip", "demo"]), 1)
+            self.assertEqual(call.call_count, 1)
+        text = self.output.getvalue()
+        self.assertIn("settings.json line 4", text)
+        self.assertIn("No clips saved", text)
+        self.assertNotIn("nothing strong enough", text)
+
+    def test_codex_rejection_switches_once_and_cleans_up(self):
+        folder = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        attempts = []
+
+        def execute(cmd, **kwargs):
+            if cmd[1:3] == ["debug", "models"]:
+                data = {"models": [{"slug": "hidden", "visibility": "hide"},
+                                   {"slug": "available", "visibility": "list"}]}
+                return CompletedProcess(cmd, 0, json.dumps(data), "")
+            out = Path(cmd[cmd.index("--output-last-message") + 1])
+            out.touch()
+            selected = cmd[cmd.index("-m") + 1] if "-m" in cmd else None
+            attempts.append(selected)
+            if selected == "available":
+                out.write_text("[]")
+                return CompletedProcess(cmd, 0, "", "")
+            return CompletedProcess(cmd, 1, "", "warning: bad hooks\nERROR: The 'old' model "
+                                    "is not supported when using Codex with a ChatGPT account.")
+
+        with patch.object(brains.subprocess, "run", side_effect=execute) as run:
+            request = brains.picker("codex", None, folder)
+            self.assertEqual(request("first"), "[]")
+            self.assertEqual(request("second"), "[]")
+            with self.assertRaises(brains.UnsupportedModel):
+                brains.picker("codex", "old", folder)("explicit")
+            self.assertEqual(attempts, [None, "available", "available", "old"])
+            self.assertEqual(run.call_count, 5)
+        self.assertFalse(list(folder.glob("codex_reply*")))
+
+    def test_failed_renders_do_not_report_success(self):
+        self.fixture()
+        answer = '[{"start": 4, "end": 26, "score": 90}]'
+        with patch.object(brains, "ask", return_value=answer), patch.object(
+            produce, "make", side_effect=RuntimeError("encoder unavailable")
+        ):
+            self.assertEqual(cli.main(["clip", "demo"]), 1)
+        self.assertIn("encoder unavailable", self.output.getvalue())
+        self.assertIn("No clips saved", self.output.getvalue())

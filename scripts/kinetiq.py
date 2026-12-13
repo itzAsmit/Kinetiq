@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Kinetiq: long streams and videos in, ready-to-post vertical clips out.
+
+Run with any Python 3; it switches itself into the private env made by setup_env.py.
+
+    kinetiq.py setup
+    kinetiq.py doctor
+    kinetiq.py find  --topic "Valorant"
+    kinetiq.py clip  URL [URL ...] --topic "Valorant"
+    kinetiq.py clip  --find --topic "GTA 6" --count 5
+"""
+
+__author__ = "Asmit Biswas"
+
+import os
+import signal
+import subprocess
+import sys
+from io import TextIOWrapper
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if __package__:
+    from .sc.paths import VENV, VENV_PY
+else:
+    from sc.paths import VENV, VENV_PY
+
+
+def in_venv():
+    try:
+        return Path(sys.prefix).resolve() == VENV.resolve()
+    except OSError:
+        return False
+
+
+def prompt(label, *, number=False, optional=False):
+    from sc.terminal import BLUE, console
+    while True:
+        console.print("  " + label + " ", style="bold " + BLUE, end="")
+        value = input().strip()
+        if not value and optional:
+            return ""
+        if number:
+            if value.isascii() and value.isdigit() and 0 < len(value) <= 9 and int(value):
+                return value
+            print("  Enter a positive whole number.")
+        elif value:
+            return value
+
+
+def run_child(command, **kwargs):
+    """The foreground child receives console Ctrl+C too. Let it clean up before returning."""
+    previous = signal.signal(signal.SIGINT, lambda *_: None)
+    try:
+        return subprocess.call(command, **kwargs)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def run_interactive(args):
+    from sc import terminal as ui
+    from sc.cli import BROWSERS, YOUTUBE_ACCESS_EXIT
+
+    launcher = [sys.executable, str(Path(__file__).resolve())]
+    login = []
+    while True:
+        status = run_child([*launcher, *args, *login])
+        if status != YOUTUBE_ACCESS_EXIT or args[0] != "clip" or args[1] == "--find":
+            return
+        choice = ui.choose("YouTube access", [
+            ("1", "Retry without login", "After verification"),
+            ("2", "Use browser login", "This video only"),
+            ("3", "Use a local video", "Keep clip settings"),
+            ("q", "Back to main menu", ""),
+        ], default=3)
+        if choice == "q":
+            return
+        login = []
+        if choice == "2":
+            ui.console.print("  Selecting a browser lets yt-dlp read its cookies for this job. "
+                             "Kinetiq does not save your selection.", style=ui.GOLD)
+            choices = [(str(i), name.capitalize(), "") for i, name in enumerate(BROWSERS, 1)]
+            selected = ui.choose("Signed-in browser", choices + [("q", "Cancel", "")],
+                                 default=len(choices))
+            if selected == "q":
+                return
+            login = ["--cookies", BROWSERS[int(selected) - 1]]
+        elif choice == "3":
+            while True:
+                value = prompt("Local video path [Enter to cancel] >", optional=True)
+                if not value:
+                    return
+                path = Path(value.strip('"').strip("'")).expanduser()
+                if path.is_file():
+                    args = ["clip", str(path.resolve()), *args[2:]]
+                    break
+                ui.console.print("  File not found.", style=ui.GOLD)
+
+
+def menu():
+    from sc import installation, providers, terminal as ui
+    if sys.stdin.isatty() and ui.console.is_terminal:
+        from importlib.util import find_spec
+        if find_spec("readchar") is None:
+            raise ModuleNotFoundError(name="readchar")
+    ui.banner()
+    if not installation.ensure(startup=True):
+        return 0
+    brain = ui.provider(providers.saved(), startup=True)
+    while True:
+        active = providers.NAMES[brain] if brain else "Not selected"
+        choice = ui.choose(f"Main menu  ·  AI: {active}", ui.ACTIONS)
+        if choice == "q":
+            return 0
+        ui.console.print("  › " + ui.ACTIONS[int(choice) - 1][1], style="bold " + ui.MINT)
+        if choice == "4":
+            brain = ui.provider(brain)
+            continue
+        elif choice == "5":
+            if not installation.ensure(startup=False):
+                continue
+            args = ["doctor"]
+        else:
+            if choice in ("1", "3") and (not brain or brain not in providers.installed()):
+                brain = ui.provider(brain)
+                if not brain:
+                    continue
+            if choice == "1":
+                url = prompt("Video URL or local file path >")
+                args = ["clip", url]
+            else:
+                topic = prompt("Topic >")
+                args = ["find"] if choice == "2" else ["clip", "--find"]
+                args.append("--topic=" + topic)
+                count = prompt("Number of streams [1] >", number=True, optional=True)
+                args.extend(["--count", count or "1"])
+            if choice in ("1", "3") and brain:
+                clips = prompt("Number of Clips >", number=True, optional=True)
+                if clips:
+                    args.extend(["--clips", clips])
+                focus = prompt("What should the AI look for? [Press Enter to skip] >", optional=True)
+                if focus:
+                    args.append("--focus=" + focus)
+                args.extend(["--brain", brain])
+        run_interactive(args)
+        ui.console.print()
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    sys.path.insert(0, str(HERE))
+    args = sys.argv[1:]
+    if not args:
+        try:
+            return menu()
+        except ModuleNotFoundError as exc:
+            if exc.name not in ("readchar", "rich"):
+                raise
+            if not in_venv() and VENV_PY.exists():
+                return run_child([str(VENV_PY), str(Path(__file__).resolve())])
+            print("Terminal libraries missing. Run kinetiq setup.", file=sys.stderr)
+            return 1
+        except (KeyboardInterrupt, EOFError):
+            print()
+            return 0
+    if args[:1] == ["setup"]:
+        if len(args) > 1:
+            from sc.cli import parser
+            parser().parse_args(args)
+        return run_child([sys.executable, str(HERE / "setup_env.py"), *args[1:]])
+    if args == ["doctor"] and not in_venv():
+        from sc.installation import inspect_install
+        issues = inspect_install()
+        if issues:
+            for message in issues.values():
+                print(f"  Missing  {message}")
+            print("Run kinetiq and choose Repair to fix the installation.")
+            return 1
+    if not in_venv() and not any(a in ("-h", "--help") for a in args):
+        if not VENV_PY.exists():
+            print("Run 'kinetiq setup' to install video tools and models.", file=sys.stderr)
+            sys.exit(1)
+        env = dict(os.environ)
+        bin_dir = str(VENV_PY.parent)
+        env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        return run_child([str(VENV_PY), str(Path(__file__).resolve()), *args], env=env)
+
+    os.environ["PATH"] = str(VENV_PY.parent) + os.pathsep + os.environ.get("PATH", "")
+    from sc.cli import main as cli_main
+    try:
+        return cli_main(args) or 0
+    except ModuleNotFoundError as exc:
+        print(f"Missing dependency {exc.name}. Run kinetiq setup.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

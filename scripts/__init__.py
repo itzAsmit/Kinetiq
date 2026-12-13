@@ -1,0 +1,1 @@
+"""Kinetiq terminal launcher."""
