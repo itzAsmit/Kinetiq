@@ -6,7 +6,7 @@ Local-first · Open-source · macOS and Windows
 
 Give Kinetiq a topic, a video link, or a local file. It listens locally, finds the best moments with your AI CLI, downloads only the clip windows in the best available HD quality, and renders 9:16 Shorts/Reels/TikToks with captions and `POSTING.md`.
 
-![Kinetiq CLI](assets/Screenshot%202026-12-14%20032847.png)
+![Kinetiq CLI main menu](assets/home_page.png)
 
 ## What you need
 
@@ -61,6 +61,8 @@ uv tool uninstall kinetiq-cli
 5. **Pick moments (`4/5 Rank`)** — Your AI CLI (or `--brain agent`) picks the strongest moments, snaps cuts to clean word boundaries (`15–59s`), and keeps the best clips (`min_score: "auto"` keeps the top pick and filters extras to 75%+ of the top score).
 6. **Render HD clips (`5/5 Render`)** — Fetches each clip window at the locked HD resolution (verified with `ffprobe`), syncs audio, adds word-by-word captions (Romanized Hinglish for Hindi by default), frames 9:16 (`stack`, `crop`, or `blur`), adds a title bar, levels audio to `-14 LUFS`, and encodes MP4s (auto GPU with CPU fallback).
 
+![Finding streams in Kinetiq](assets/find_stream.png)
+
 ## Output files
 
 Saved to `~/Downloads/Kinetiq Outputs/<video title>/`:
@@ -69,6 +71,8 @@ Saved to `~/Downloads/Kinetiq Outputs/<video title>/`:
 - `POSTING.md` — ready-to-paste titles, captions, hashtags, and timestamps
 - `clips.json` — clip scores, layout, sync confidence, and source resolution
 - `checks/<clip>.jpg` — 3-frame preview image per clip
+
+![Clip generation and output summary](assets/post_generation.png)
 
 ## Commands
 
