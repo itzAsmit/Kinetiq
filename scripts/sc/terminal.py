@@ -60,7 +60,7 @@ def banner():
     console.print()
     console.print("Turn hours into highlights.".center(width), style="bold")
     console.print("Local-first · Open-source · CLI-native".center(width), style=MUTED)
-    console.print("~Made by Asmit !!", width=width, justify="center", style="italic #999999")
+    console.print("~Made by Asmit !!", width=width, justify="right", style="italic #999999")
     console.print()
 
 
