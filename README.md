@@ -13,13 +13,18 @@ Give Kinetiq a topic, a video link, or a local file. It listens locally, finds t
 - **FFmpeg + FFprobe** and **Deno or Node.js** (YouTube downloads need a JavaScript runtime)
   - macOS: `brew install ffmpeg deno`
   - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
-- **Python 3.9+**
+- **Latest version of Python**
 - **One AI CLI** (optional for search-only or `--brain agent`): **Antigravity (`agy`)**, **Claude Code**, **Codex**, **Gemini CLI**, or **OpenCode**
 - **3 GB free disk space**
 
 ## Installation
 
-Install it globally as a `kinetiq` command with [uv](https://docs.astral.sh/uv/getting-started/installation/):
+If you don't have **Git** or **uv** installed yet, install them first and open a new terminal:
+
+- **macOS**: `brew install git uv`
+- **Windows**: `winget install Git.Git` and `winget install astral-sh.uv`
+
+Then install `kinetiq` globally:
 
 ```sh
 uv tool install git+https://github.com/itzAsmit/Kinetiq.git
@@ -27,7 +32,17 @@ uv tool update-shell
 kinetiq
 ```
 
+*No `uv` or `git`?* Download the repo ZIP from GitHub, extract it, open a terminal in that folder, and run `python scripts/kinetiq.py setup` followed by `python scripts/kinetiq.py` (`python3` on macOS/Linux).
+
 On first launch, Kinetiq checks your tools, builds `~/.kinetiq`, downloads the Whisper and face models, and lets you pick your AI CLI. Use **Repair** if anything is missing.
+
+## Updating
+
+Kinetiq automatically notifies you on launch when a newer version is available on GitHub. To update:
+
+```sh
+uv tool upgrade kinetiq-cli
+```
 
 ## How it works
 
@@ -64,6 +79,7 @@ Use `↑` / `↓` and `Enter`, or press `1`–`5` / `Q`.
 
 ```sh
 kinetiq doctor
+kinetiq update
 kinetiq find --topic "Valorant"
 kinetiq clip "URL_OR_FILE" --topic "GTA 6" --clips 3
 kinetiq clip --find --topic "Fortnite" --count 5

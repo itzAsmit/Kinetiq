@@ -16,7 +16,14 @@ PACKAGES = {
     "rich": "rich>=13.7", "readchar": "readchar>=4.1",
 }
 AI_PACKAGES = {"codex": "@openai/codex", "claude": "@anthropic-ai/claude-code",
-               "gemini": "@google/gemini-cli", "opencode": "opencode-ai"}
+               "opencode": "opencode-ai"}
+AI_CHOICES = ("codex", "claude", "agy", "opencode")
+AI_LOGIN = {
+    "agy": "Run 'agy login' in a terminal to sign in, then restart Kinetiq.",
+    "claude": "Run 'claude' in a terminal (and /login) to sign in, then restart Kinetiq.",
+    "codex": "Run 'codex' in a terminal to sign in, then restart Kinetiq.",
+    "opencode": "Run 'opencode' in a terminal to sign in, then restart Kinetiq.",
+}
 
 
 def missing_packages():
@@ -86,6 +93,28 @@ def install_system(tool):
         os.environ["PATH"] += os.pathsep + os.pathsep.join(str(p) for p in extra if p.is_dir())
 
 
+def _install_ai(name, issues):
+    from . import terminal as ui
+
+    if name == "agy":
+        if os.name == "nt":
+            cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                   "-Command", "irm https://antigravity.google/cli/install.ps1 | iex"]
+        else:
+            cmd = ["bash", "-c", "curl -fsSL https://antigravity.google/cli/install.sh | bash"]
+        subprocess.run(cmd, check=True)
+    else:
+        if not shutil.which("npm") and "node" not in issues:
+            install_system("node")
+        npm = shutil.which("npm")
+        if not npm:
+            ui.console.print("  Install Node.js with npm and restart your terminal.", style=ui.GOLD)
+            return False
+        subprocess.run([npm, "install", "-g", AI_PACKAGES[name]], check=True)
+    ui.console.print(f"  Installed {providers.NAMES[name]}. {AI_LOGIN[name]}", style=ui.GOLD)
+    return True
+
+
 def repair(issues):
     from . import terminal as ui
 
@@ -95,21 +124,17 @@ def repair(issues):
     if "packages" in issues or "models" in issues:
         subprocess.run([sys.executable, str(SETUP), "--repair"], check=True)
     if "ai" in issues and not providers.installed():
-        rows = [(str(i), providers.NAMES[name], "npm install -g")
-                for i, name in enumerate(AI_PACKAGES, 1)]
-        ui.console.print("  Choose an AI CLI to install globally with npm. Requires Node.js.")
+        rows = [(str(i), providers.NAMES[name],
+                 "Official installer" if name == "agy" else "npm install -g")
+                for i, name in enumerate(AI_CHOICES, 1)]
+        ui.console.print("  Choose an AI CLI to install:")
         choice = ui.choose("Install AI tool", rows + [("q", "Skip", "")])
         if choice == "q":
-            return
-        name = list(AI_PACKAGES)[int(choice) - 1]
-        if not shutil.which("npm") and "node" not in issues:
-            install_system("node")
-        npm = shutil.which("npm")
-        if not npm:
-            print("  Install Node.js with npm and restart your terminal.")
-            return
-        subprocess.run([npm, "install", "-g", AI_PACKAGES[name]], check=True)
-        ui.console.print(f"  Run {name} in a terminal and follow its sign-in prompts before clipping.")
+            return False
+        name = AI_CHOICES[int(choice) - 1]
+        if _install_ai(name, issues):
+            return "restart"
+    return None
 
 
 def ensure(*, startup):
@@ -135,7 +160,8 @@ def ensure(*, startup):
             return True
         if choice == "1":
             try:
-                repair(issues)
+                if repair(issues) == "restart":
+                    return False
             except (OSError, subprocess.SubprocessError) as exc:
                 ui.console.print(f"  Repair failed: {exc}", style=ui.RED)
             ui.console.print("  Checking again. If PATH changed, reopen your terminal.", style=ui.BLUE)

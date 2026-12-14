@@ -68,7 +68,7 @@ def check_tools():
     if brains:
         good("AI CLI for picking moments: " + ", ".join(brains))
     else:
-        print("  [note] no claude/codex/gemini/opencode CLI on PATH: moments will be picked by the "
+        print("  [note] no agy/claude/codex/opencode CLI found: moments will be picked by the "
               "agent itself (--brain agent)")
     free = shutil.disk_usage(Path.home()).free / 1e9
     if free < 3:

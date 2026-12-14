@@ -18,7 +18,7 @@ from rich.console import Console
 
 from scripts import kinetiq, sc
 from scripts.sc import listen, subs
-from scripts.sc import brains, cli, highlights, installation, media, pipeline, produce, providers, settings, transfer, terminal as ui
+from scripts.sc import brains, cli, highlights, installation, media, pipeline, produce, providers, settings, transfer, updater, terminal as ui
 from scripts.sc.common import Problem, cancelled
 
 
@@ -633,3 +633,55 @@ class TerminalTests(unittest.TestCase):
             cmd = call.call_args.args[0]
             self.assertEqual(cmd[:5], ["agy.exe", "--model", "gemini-4-hydrogen-high", "--disable-slash-commands", "--output-format"])
             self.assertEqual(cmd[-2:], ["-p", "pick moments"])
+
+    def test_repair_ai_install_offers_antigravity_and_prompts_login_restart(self):
+        self.assertEqual(installation.AI_CHOICES, ("codex", "claude", "agy", "opencode"))
+        with patch.object(installation, "inspect_install", return_value={"ai": "AI CLI"}), patch.object(
+                providers, "installed", return_value=[]), patch.object(
+                ui, "choose", side_effect=["1", "3"]) as menu, patch.object(
+                installation.subprocess, "run") as run:
+            self.assertFalse(installation.ensure(startup=True))
+            run.assert_called_once()
+            cmd = run.call_args.args[0]
+            self.assertIn("https://antigravity.google/cli/install", " ".join(cmd))
+            install_rows = menu.call_args_list[1].args[1]
+            labels = [row[1] for row in install_rows]
+            self.assertIn("Antigravity", labels)
+            self.assertNotIn("Gemini", labels)
+        text = self.output.getvalue()
+        self.assertIn("agy login", text)
+        self.assertIn("restart Kinetiq", text)
+
+    def test_update_check_detects_new_commit_and_caches(self):
+        cache = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "update.json"
+        local = {"version": "0.4.3", "commit": "1" * 40, "install_kind": "uv_git", "repo_dir": None}
+        remote = {"commit": "2" * 40, "version": "0.4.3"}
+        with patch.object(updater, "CACHE_FILE", cache), patch.object(
+                updater, "local_info", return_value=local), patch.object(
+                updater, "remote_info", return_value=remote) as fetch:
+            os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
+            first = updater.check(timeout=1.0)
+            second = updater.check(timeout=1.0)
+        self.assertTrue(first["available"])
+        self.assertEqual(first["update_cmd"], "uv tool upgrade kinetiq-cli")
+        self.assertTrue(second["available"])
+        fetch.assert_called_once()
+
+    def test_update_check_version_fallback_and_cli_parser(self):
+        cache = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "update.json"
+        local = {"version": "0.4.3", "commit": None, "install_kind": "zip", "repo_dir": None}
+        with patch.object(updater, "CACHE_FILE", cache), patch.object(
+                updater, "local_info", return_value=local), patch.object(
+                updater, "remote_info", return_value={"commit": "a" * 40, "version": "0.5.0"}):
+            os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
+            info = updater.check(timeout=1.0)
+            self.assertTrue(info["available"])
+        with patch.object(updater, "CACHE_FILE", cache), patch.object(
+                updater, "local_info", return_value=local), patch.object(
+                updater, "remote_info", return_value={"commit": "a" * 40, "version": "0.4.3"}):
+            os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
+            info = updater.check(force=True, timeout=1.0)
+            self.assertFalse(info["available"])
+        with patch.object(updater, "run_update", return_value=0) as run:
+            self.assertEqual(cli.main(["update"]), 0)
+            run.assert_called_once()

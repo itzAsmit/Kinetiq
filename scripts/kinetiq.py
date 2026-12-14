@@ -99,15 +99,46 @@ def run_interactive(args):
                 ui.console.print("  File not found.", style=ui.GOLD)
 
 
+def _start_update_check():
+    """Check GitHub in the background without ever blocking menu startup."""
+    import threading
+    if __package__:
+        from .sc import updater
+    else:
+        from sc import updater
+
+    result = {}
+
+    def worker():
+        try:
+            result["info"] = updater.check(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    return thread, result
+
+
 def menu():
     from sc import installation, providers, terminal as ui
     if sys.stdin.isatty() and ui.console.is_terminal:
         from importlib.util import find_spec
         if find_spec("readchar") is None:
             raise ModuleNotFoundError(name="readchar")
+    update_thread, update_box = _start_update_check()
     ui.banner()
     if not installation.ensure(startup=True):
         return 0
+    update_thread.join(timeout=0.5)
+    update_info = update_box.get("info")
+    if update_info and update_info.get("available"):
+        ver = (f"v{update_info['remote_version']} " if update_info.get("remote_version")
+               and update_info["remote_version"] != update_info.get("local_version") else "")
+        ui.console.print(
+            f"  !  Update available {ver}on GitHub — run: {update_info['update_cmd']}\n",
+            style=ui.GOLD,
+        )
     brain = ui.provider(providers.saved(), startup=True)
     model = providers.saved_model(brain) if brain else None
     while True:
@@ -181,6 +212,9 @@ def main():
             from sc.cli import parser
             parser().parse_args(args)
         return run_child([sys.executable, str(HERE / "setup_env.py"), *args[1:]])
+    if args == ["update"]:
+        from sc.updater import run_update
+        return run_update()
     if args == ["doctor"] and not in_venv():
         from sc.installation import inspect_install
         issues = inspect_install()

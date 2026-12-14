@@ -62,11 +62,12 @@ def parser():
     c.add_argument("--keep-audio", action="store_true", help="keep the stream audio afterwards")
 
     sub.add_parser("doctor", help="check the install without making changes")
+    sub.add_parser("update", help="check for updates and update Kinetiq")
     return p
 
 
 def doctor():
-    from . import brains, installation, produce, terminal as ui
+    from . import brains, installation, produce, terminal as ui, updater
     from .common import MODELS
     from .paths import OUTPUT
 
@@ -106,6 +107,16 @@ def doctor():
         ui.console.print("  H.264       " + (enc + " selected automatically" if enc != "libx264"
                                            else "CPU · no hardware encoder passed the test"))
     ui.console.print(f"  Output      {OUTPUT}", style=ui.BLUE)
+    info = updater.local_info()
+    if info["version"]:
+        sha = f" ({info['commit'][:7]})" if info["commit"] else ""
+        ui.console.print(f"  Version     {info['version']}{sha}")
+    try:
+        up = updater.check(timeout=2.0)
+        if up and up["available"]:
+            ui.console.print(f"  Update      Available — run: {up['update_cmd']}", style=ui.GOLD)
+    except Exception:  # noqa: BLE001
+        pass
     if not ok:
         ui.console.print("  Run kinetiq setup for installation instructions.", style=ui.GOLD)
     return 0 if ok else 1
@@ -120,6 +131,9 @@ def main(argv):
     try:
         if opts.command == "doctor":
             return doctor()
+        if opts.command == "update":
+            from . import updater
+            return updater.run_update()
         sources = [media.source(s) for s in getattr(opts, "urls", [])]
         if opts.command == "find" or opts.find or any(isinstance(s, str) for s in sources):
             need("yt-dlp", "Run setup first.")

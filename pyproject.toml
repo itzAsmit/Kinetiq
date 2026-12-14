@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kinetiq-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = ["rich>=13.7", "readchar>=4.1"]
 description = "Find streams and turn videos into captioned vertical clips"
 readme = "README.md"
