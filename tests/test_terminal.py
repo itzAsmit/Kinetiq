@@ -86,7 +86,7 @@ class TerminalTests(unittest.TestCase):
             self.assertEqual(ui.choose("Main menu", ui.ACTIONS), "5")
         self.assertIn("Turn hours into highlights.", self.output.getvalue())
         self.assertIn("Local-first · Open-source · CLI-native", self.output.getvalue())
-        self.assertIn("~ Made with 💖 by Asmit !!", self.output.getvalue())
+        self.assertIn("~Made by Asmit !!", self.output.getvalue())
 
     def test_kinetiq_brand_and_legacy_install(self):
         from scripts.sc.paths import preferred_directory
