@@ -19,3 +19,6 @@ package-dir = {kinetiq_cli = "scripts"}
 
 [tool.setuptools.package-data]
 kinetiq_cli = ["watchlist.txt"]
+
+[tool.pyright]
+extraPaths = ["scripts"]

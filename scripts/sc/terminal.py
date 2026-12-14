@@ -126,8 +126,8 @@ def _pick_provider(current=None, *, startup=False):
     if current and startup:
         return current, False
     if not names:
-        console.print("  No AI CLI found. Install and sign in to Antigravity (agy), Claude, Codex or "
-                      "OpenCode, then restart Kinetiq. Stream search is still available.", style=GOLD)
+        console.print("  No AI CLI found. Install and sign in to Antigravity CLI (agy), Claude, Codex "
+                      "or OpenCode, then restart Kinetiq. Stream search is still available.", style=GOLD)
         return None, False
     host = providers.host()
     rows = []

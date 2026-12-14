@@ -14,7 +14,7 @@ Give Kinetiq a topic, a video link, or a local file. It listens locally, finds t
   - macOS: `brew install ffmpeg deno`
   - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
 - **Latest version of Python**
-- **One AI CLI** (optional for search-only or `--brain agent`): **Antigravity (`agy`)**, **Claude Code**, **Codex**, **Gemini CLI**, or **OpenCode**
+- **One AI CLI** (optional for search-only or `--brain agent`): **Antigravity CLI (`agy`)**, **Claude Code**, **Codex**, or **OpenCode**
 - **3 GB free disk space**
 
 ## Installation
@@ -44,6 +44,14 @@ Kinetiq automatically notifies you on launch when a newer version is available o
 uv tool upgrade kinetiq-cli
 ```
 
+## Uninstall
+
+```sh
+uv tool uninstall kinetiq-cli
+```
+
+*(Optional: delete `~/.kinetiq` and `~/Kinetiq` to remove downloaded models, cache, and settings.)*
+
 ## How it works
 
 1. **Find streams (optional)** — `find` and `clip --find` search YouTube and check `~/Kinetiq/watchlist.txt` (`twitch:<login>`, `youtube:@handle`, `kick:<name>`) without API keys.
@@ -69,7 +77,7 @@ Run `kinetiq` (or `python scripts/kinetiq.py` from a cloned repo) to open the ma
 - **`1` · Clip a video or stream** — Paste a URL or local file path, choose clip count and optional AI focus
 - **`2` · Find streams** — Search by topic and number of streams
 - **`3` · Find and clip** — Search by topic and render clips automatically
-- **`4` · Change model** — Switch your saved AI CLI (`Antigravity`, `Claude`, `Codex`, `OpenCode`) and pick any available model
+- **`4` · Change model** — Switch your saved AI CLI (`Antigravity CLI`, `Claude`, `Codex`, `OpenCode`) and pick any available model
 - **`5` · Check & repair** — Check tools, Whisper models, GPU, and hardware encoder (or install missing items)
 - **`Q` · Quit** — Exit Kinetiq
 
@@ -86,7 +94,7 @@ kinetiq clip --find --topic "Fortnite" --count 5
 ```
 
 - **`find` flags**: `--topic`, `--keywords`, `--count` (default `8`), `--when hour|today|week|month`, `--search`, `--cookies`
-- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|gemini|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
+- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
 
 ## Settings & folders
 
@@ -97,9 +105,9 @@ kinetiq clip --find --topic "Fortnite" --count 5
 
 ## Install as an AI coding skill
 
-Download `kinetiq.zip` (don't unzip it) and paste this into Claude Code, Codex, Gemini CLI, or OpenCode:
+Download `kinetiq.zip` (don't unzip it) and paste this into Antigravity CLI, Claude Code, Codex, or OpenCode:
 
-> Install the skill in kinetiq.zip from my Downloads folder. Unzip it so the folder `kinetiq` sits in my skills folder: `~/.claude/skills/` for Claude Code, `~/.codex/skills/` for Codex, `~/.gemini/skills/` for Gemini CLI, `~/.config/opencode/skills/` for OpenCode. If my app has no skills folder, put it in my home folder. Then read SKILL.md inside it, run its setup until it prints READY (install anything it says is missing, the official way), and run `find --topic "GTA 6"` and tell me what it found.
+> Install the skill in kinetiq.zip from my Downloads folder. Unzip it so the folder `kinetiq` sits in my skills folder: `~/.claude/skills/` for Claude Code, `~/.codex/skills/` for Codex, `~/.gemini/skills/` for Antigravity CLI, `~/.config/opencode/skills/` for OpenCode. If my app has no skills folder, put it in my home folder. Then read SKILL.md inside it, run its setup until it prints READY (install anything it says is missing, the official way), and run `find --topic "GTA 6"` and tell me what it found.
 
 ## Good to know
 

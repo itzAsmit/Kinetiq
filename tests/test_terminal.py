@@ -75,7 +75,7 @@ class TerminalTests(unittest.TestCase):
         self.stack.enter_context(patch.object(providers, "PREFERENCE", home / "provider.txt"))
 
     def test_arrows_and_branding(self):
-        self.stack.enter_context(patch.object(providers, "installed", return_value=["gemini", "claude", "codex"]))
+        self.stack.enter_context(patch.object(providers, "installed", return_value=["agy", "claude", "codex"]))
         ui.banner()
         with patch.object(sys.stdin, "isatty", return_value=True), patch.object(
             readchar, "readkey", side_effect=[readchar.key.UP, "\r", readchar.key.DOWN,
@@ -128,10 +128,10 @@ class TerminalTests(unittest.TestCase):
         with patch.object(providers, "installed", return_value=[]), patch.object(ui, "choose") as menu:
             self.assertIsNone(ui.provider(providers.saved(), startup=True))
             menu.assert_not_called()
-        with patch.object(providers, "installed", return_value=["gemini"]), patch.object(
+        with patch.object(providers, "installed", return_value=["agy"]), patch.object(
                 ui, "choose", return_value="1"):
-            self.assertEqual(ui.provider(providers.saved(), startup=True), "gemini")
-        self.assertEqual(providers.saved(), "gemini")
+            self.assertEqual(ui.provider(providers.saved(), startup=True), "agy")
+        self.assertEqual(providers.saved(), "agy")
 
     def test_ready_needs_no_confirmation(self):
         with patch.object(installation, "inspect_install", return_value={}), patch.object(
@@ -568,25 +568,25 @@ class TerminalTests(unittest.TestCase):
         (home / ".codex" / "config.toml").write_text('model = "gpt-6.3-astra"\n', encoding="utf-8")
         (home / ".claude").mkdir()
         (home / ".claude" / "settings.json").write_text(json.dumps({"model": "sonnet"}), encoding="utf-8")
-        (home / ".gemini").mkdir()
-        (home / ".gemini" / "settings.json").write_bytes(
-            ("\ufeff" + json.dumps({"model": {"name": "gemini-2.5-pro"}})).encode("utf-8"))
+        (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+        (home / ".gemini" / "antigravity-cli" / "settings.json").write_bytes(
+            ("\ufeff" + json.dumps({"model": {"name": "gemini-4-hydrogen-high"}})).encode("utf-8"))
         catalog = {"models": [{"slug": "hidden", "visibility": "hide"},
                               {"slug": "gpt-6.2-astra", "visibility": "list", "display_name": "GPT-6.2 Astra"},
                               {"slug": "gpt-6.1-sol", "visibility": "list", "display_name": "GPT-6.1 Sol"}]}
         with patch.object(Path, "home", return_value=home), patch.dict(
                 os.environ, {"CODEX_SANDBOX": "1"}, clear=False), patch.object(
-                providers.shutil, "which", side_effect=lambda n: n if n in ("codex", "claude", "gemini") else None), patch.object(
+                providers.shutil, "which", side_effect=lambda n: n if n in ("codex", "claude", "agy") else None), patch.object(
                 providers.subprocess, "run", return_value=CompletedProcess([], 0, "\ufeff" + json.dumps(catalog), "")):
             os.environ.pop("CODEX_HOME", None)
             os.environ.pop("CLAUDE_CONFIG_DIR", None)
             os.environ.pop("ANTHROPIC_MODEL", None)
-            os.environ.pop("GEMINI_MODEL", None)
+            os.environ.pop("ANTIGRAVITY_MODEL", None)
             info = providers.analyze()
             self.assertEqual(info["host"], "codex")
             self.assertEqual(info["active"], "codex")
             self.assertEqual(info["configured"], {
-                "gemini": "gemini-2.5-pro",
+                "agy": "gemini-4-hydrogen-high",
                 "claude": "sonnet",
                 "codex": "gpt-6.3-astra",
             })
@@ -646,9 +646,9 @@ class TerminalTests(unittest.TestCase):
             self.assertIn("https://antigravity.google/cli/install", " ".join(cmd))
             install_rows = menu.call_args_list[1].args[1]
             labels = [row[1] for row in install_rows]
-            self.assertIn("Antigravity", labels)
+            self.assertIn("Antigravity CLI", labels)
             self.assertNotIn("Gemini", labels)
-        text = self.output.getvalue()
+        text = " ".join(self.output.getvalue().split())
         self.assertIn("agy login", text)
         self.assertIn("restart Kinetiq", text)
 

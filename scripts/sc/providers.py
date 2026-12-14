@@ -10,8 +10,7 @@ from pathlib import Path
 from .paths import DATA
 
 NAMES = {
-    "agy": "Antigravity",
-    "gemini": "Gemini",
+    "agy": "Antigravity CLI",
     "claude": "Claude",
     "codex": "Codex",
     "opencode": "OpenCode",
@@ -20,15 +19,12 @@ HOST_HINTS = {
     "agy": ("ANTIGRAVITY_CLI", "AGY_SESSION"),
     "claude": ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"),
     "codex": ("CODEX_SANDBOX", "CODEX_MANAGED_BY_NPM", "CODEX_HOME"),
-    "gemini": ("GEMINI_CLI",),
     "opencode": ("OPENCODE", "OPENCODE_BIN_PATH"),
 }
 PREFERENCE = DATA / "provider.txt"
 _MODEL_SLUG = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]*$")
 _MODEL_ALIASES = {
     "claude": [("sonnet", "Sonnet alias"), ("opus", "Opus alias"), ("haiku", "Haiku alias")],
-    "gemini": [("auto", "Auto-routing"), ("pro", "Gemini Pro"), ("flash", "Gemini Flash"),
-               ("flash-lite", "Gemini Flash-Lite")],
 }
 
 
@@ -152,17 +148,6 @@ def configured_model(name):
             env = data.get("env")
             if isinstance(env, dict) and isinstance(env.get("ANTHROPIC_MODEL"), str) and env["ANTHROPIC_MODEL"].strip():
                 return env["ANTHROPIC_MODEL"].strip()
-        return None
-    if name == "gemini":
-        if os.environ.get("GEMINI_MODEL"):
-            return os.environ["GEMINI_MODEL"].strip()
-        data = _read_json(home / ".gemini" / "settings.json")
-        if isinstance(data, dict):
-            model = data.get("model")
-            if isinstance(model, str) and model.strip():
-                return model.strip()
-            if isinstance(model, dict) and isinstance(model.get("name"), str) and model["name"].strip():
-                return model["name"].strip()
         return None
     if name == "opencode":
         cfg_dir = (Path(os.environ["OPENCODE_CONFIG_DIR"]) if os.environ.get("OPENCODE_CONFIG_DIR")

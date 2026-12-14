@@ -1,7 +1,7 @@
 ---
 name: kinetiq
 author: Asmit Biswas
-description: Turns long livestreams and videos into ready-to-post vertical clips (TikTok, Reels, YouTube Shorts) on any topic or game (GTA 6, Valorant, Fortnite, Minecraft, chess, podcasts...). Finds the biggest recent streams for a topic, listens to the whole stream locally (Whisper), marks where the streamer got loud and where chat exploded, has an AI pick the moments that will go viral, then cuts 9:16 clips with the facecam on top and gameplay below, a title bar, word-by-word captions, and a POSTING.md with a caption and hashtags per clip. Free and local, no API keys; works on macOS and Windows from Claude Code, Codex, Gemini CLI or OpenCode. Use when someone wants to clip streams or streamers, make Shorts/TikToks from a VOD or long video, run a clipping side hustle or clipping campaign, or says "clip this stream", "find the best moments", "make clips of <streamer>'s <game> stream".
+description: Turns long livestreams and videos into ready-to-post vertical clips (TikTok, Reels, YouTube Shorts) on any topic or game (GTA 6, Valorant, Fortnite, Minecraft, chess, podcasts...). Finds the biggest recent streams for a topic, listens to the whole stream locally (Whisper), marks where the streamer got loud and where chat exploded, has an AI pick the moments that will go viral, then cuts 9:16 clips with the facecam on top and gameplay below, a title bar, word-by-word captions, and a POSTING.md with a caption and hashtags per clip. Free and local, no API keys; works on macOS and Windows from Antigravity CLI, Claude Code, Codex or OpenCode. Use when someone wants to clip streams or streamers, make Shorts/TikToks from a VOD or long video, run a clipping side hustle or clipping campaign, or says "clip this stream", "find the best moments", "make clips of <streamer>'s <game> stream".
 ---
 
 # Kinetiq
@@ -55,7 +55,7 @@ Kinetiq uses the saved provider when one is selected. Explicit `--brain auto` us
 |---|---|
 | Claude Code | `--brain claude` (calls `claude -p`) |
 | Codex (ChatGPT) | `--brain codex` (calls `codex exec`) |
-| Gemini CLI | `--brain gemini` (calls `gemini -p`) |
+| Antigravity CLI | `--brain agy` (calls `agy -p`) |
 | OpenCode | `--brain opencode` (calls `opencode run`) |
 | Anything else, or a nested call fails | `--brain agent`: you pick the moments yourself |
 

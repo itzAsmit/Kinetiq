@@ -1,9 +1,9 @@
 """Who reads the transcript and picks the moments. Each backend is a coding-agent CLI the
 user is already signed in to, so it runs on their own subscription (no API keys):
 
+  agy       Antigravity CLI   agy -p "..."                    (prompt arg / file)
   claude    Claude Code       claude -p                       (prompt on stdin)
   codex     OpenAI Codex CLI  codex exec -                    (prompt on stdin)
-  gemini    Gemini CLI        gemini -p "..."                 (prompt on stdin)
   opencode  OpenCode          opencode run "read <file> ..."  (prompt in a file)
   agent     no CLI call: prompts are written to files and the agent running this
             skill answers them itself, then runs the same command again.
@@ -22,7 +22,7 @@ from typing import Optional
 from . import providers
 from .common import Problem, check_cancelled, say
 
-ORDER = ("agy", "claude", "codex", "gemini", "opencode")
+ORDER = ("agy", "claude", "codex", "opencode")
 HOST_HINTS = providers.HOST_HINTS
 
 TIMEOUT = 900
@@ -180,10 +180,6 @@ def ask(brain, prompt, model=None, scratch: Optional[Path] = None):
             return out.read_text(encoding="utf-8")
         finally:
             out.unlink(missing_ok=True)
-    if brain == "gemini":
-        return _call(["gemini", *(["-m", model] if model else []), "-p",
-                      "Follow the instructions in the text above and reply with only the JSON array"],
-                     prompt, cwd=str(scratch))
     if brain == "opencode":
         task = scratch / f"opencode_task_{os.getpid()}_{id(prompt)}.txt"
         task.write_text(prompt, encoding="utf-8")
