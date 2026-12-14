@@ -124,8 +124,7 @@ def repair(issues):
     if "packages" in issues or "models" in issues:
         subprocess.run([sys.executable, str(SETUP), "--repair"], check=True)
     if "ai" in issues and not providers.installed():
-        rows = [(str(i), providers.NAMES[name],
-                 "Official installer" if name == "agy" else "npm install -g")
+        rows = [(str(i), providers.NAMES[name], "Official installation")
                 for i, name in enumerate(AI_CHOICES, 1)]
         ui.console.print("  Choose an AI CLI to install:")
         choice = ui.choose("Install AI tool", rows + [("q", "Skip", "")])

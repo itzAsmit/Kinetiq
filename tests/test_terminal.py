@@ -648,6 +648,7 @@ class TerminalTests(unittest.TestCase):
             labels = [row[1] for row in install_rows]
             self.assertIn("Antigravity CLI", labels)
             self.assertNotIn("Gemini", labels)
+            self.assertTrue(all(row[2] == "Official installation" for row in install_rows[:-1]))
         text = " ".join(self.output.getvalue().split())
         self.assertIn("agy login", text)
         self.assertIn("restart Kinetiq", text)
@@ -662,6 +663,7 @@ class TerminalTests(unittest.TestCase):
             os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
             first = updater.check(timeout=1.0)
             second = updater.check(timeout=1.0)
+        assert first is not None and second is not None
         self.assertTrue(first["available"])
         self.assertEqual(first["update_cmd"], "uv tool upgrade kinetiq-cli")
         self.assertTrue(second["available"])
@@ -675,12 +677,14 @@ class TerminalTests(unittest.TestCase):
                 updater, "remote_info", return_value={"commit": "a" * 40, "version": "0.5.0"}):
             os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
             info = updater.check(timeout=1.0)
+            assert info is not None
             self.assertTrue(info["available"])
         with patch.object(updater, "CACHE_FILE", cache), patch.object(
                 updater, "local_info", return_value=local), patch.object(
                 updater, "remote_info", return_value={"commit": "a" * 40, "version": "0.4.3"}):
             os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
             info = updater.check(force=True, timeout=1.0)
+            assert info is not None
             self.assertFalse(info["available"])
         with patch.object(updater, "run_update", return_value=0) as run:
             self.assertEqual(cli.main(["update"]), 0)
