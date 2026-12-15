@@ -34,11 +34,11 @@ def _listing(url, limit, args):
         return []
 
 
-def youtube(query, when, limit=20):
+def youtube(query, when, limit=20, cookies=None):
     url = ("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
            + "&sp=" + urllib.parse.quote(_search_filter(when)))
     found = []
-    for e in _listing(url, limit, ytdlp_args("youtube")):
+    for e in _listing(url, limit, ytdlp_args("youtube", cookies)):
         if not e.get("id") or e.get("ie_key", "Youtube") not in ("Youtube", None):
             continue
         found.append({
@@ -101,7 +101,7 @@ def find(topic, words, cfg, count=5, search=None, cookies=None):
     """Biggest first, at most one per creator, titles must match the topic words."""
     query = search or " ".join(x for x in (topic, cfg["search_suffix"]) if x)
     say(f'searching YouTube for "{query}" ({cfg["search_when"]})...', "step")
-    found = youtube(query, cfg["search_when"])
+    found = youtube(query, cfg["search_when"], cookies=cookies)
     people = watchlist_entries(topic)
     if people:
         say(f"checking {len(people)} creator(s) on your watchlist...", "step")

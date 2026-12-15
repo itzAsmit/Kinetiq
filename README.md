@@ -55,7 +55,7 @@ uv tool uninstall kinetiq-cli
 ## How it works
 
 1. **Find streams (optional)** — `find` and `clip --find` search YouTube and check `~/Kinetiq/watchlist.txt` (`twitch:<login>`, `youtube:@handle`, `kick:<name>`) without API keys.
-2. **Check quality (`1/5 Metadata`)** — Locks to the highest available HD resolution (`720p`, `1080p`, `1440p`, `4K`) and rejects SD-only sources. Local files are read in place.
+2. **Check video download (`1/5`)** — Tests a small sample of the best available HD video before downloading audio or transcribing. The check runs again on every retry, even with cached audio. If YouTube requires verification, the interactive menu offers a browser login at this step. Local files are checked in place.
 3. **Download audio (`2/5 Audio`)** — Downloads only the audio track once and caches it for re-runs.
 4. **Transcribe (`3/5 Transcribe`)** — Runs Whisper `tiny` locally in 10-minute cached blocks and marks loudness spikes and YouTube chat-replay spikes.
 5. **Pick moments (`4/5 Rank`)** — Your AI CLI (or `--brain agent`) picks the strongest moments, snaps cuts to clean word boundaries (`15–59s`), and keeps the best clips (`min_score: "auto"` keeps the top pick and filters extras to 75%+ of the top score).
@@ -100,11 +100,24 @@ kinetiq clip --find --topic "Fortnite" --count 5
 - **`find` flags**: `--topic`, `--keywords`, `--count` (default `8`), `--when hour|today|week|month`, `--search`, `--cookies`
 - **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
 
+### Use a browser login
+
+If YouTube requests verification, select **Use browser login** and choose the profile that can play the video. Kinetiq lists detected browser profiles. Finding a profile does not confirm that you're signed in. You can also run `kinetiq doctor` to see the detected browsers.
+
+On Windows, **exit chrome completely** after signing in so yt-dlp can read its cookies. If the browser was open when you tried, close it and press **R** to retry with the same profile.
+
+```sh
+kinetiq clip "URL" --cookies chrome
+kinetiq clip "URL" --cookies "chrome:Profile 1"
+```
+
+Use the second form to select a specific profile folder when you have several. Kinetiq passes the selected profile to yt-dlp for this job only. It does not save the login or your selection.
+
 ## Settings & folders
 
 - `~/Kinetiq/settings.json` — override any key from [scripts/sc/settings.py](scripts/sc/settings.py), e.g. `"video_height": null` (best HD, default) or `1080`, `"caption_model": "small"`, `"hinglish": false`, `"crf": 18`, `"clips": 4`.
 - `~/Kinetiq/watchlist.txt` — creators to watch during `find`.
-- `~/Kinetiq/.cache/` — cached metadata, audio, transcripts, and AI picks (re-running the same URL resumes).
+- `~/Kinetiq/.cache/` — cached audio, transcripts, and AI picks (re-running the same URL resumes after the download check).
 - `KINETIQ_HOME` — overrides both the data and output folders. (Upgrading from FrameNexus or ClipKit reuses existing folders automatically.)
 
 ## Install as an AI coding skill

@@ -7,18 +7,25 @@ import time
 from copy import copy
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from . import providers
+from . import browsers, providers
 
 AGENT_EXIT = 3
 YOUTUBE_ACCESS_EXIT = 4
-BROWSERS = ("chrome", "edge", "firefox", "brave", "safari", "opera", "vivaldi")
+
+
+def _browser(value):
+    try:
+        return browsers.cookie_spec(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _common(p):
     p.add_argument("--topic", help='what the clips are about, e.g. "GTA 6", "Valorant", "chess"')
     p.add_argument("--keywords", help="comma-separated words a title must contain (default: the topic)")
-    p.add_argument("--cookies", choices=BROWSERS,
-                   help="use this browser's login (age-restricted YouTube, Kick, sub-only VODs)")
+    p.add_argument("--cookies", type=_browser, metavar="BROWSER[:PROFILE]",
+                   help='use a browser login for this job, e.g. helium or "helium:Profile 1". '
+                        'Supported browsers: ' + ", ".join(browsers.SUPPORTED))
 
 
 def parser():
@@ -102,6 +109,8 @@ def doctor():
         suffix = f" ({active_model})" if active_model else ""
         ui.console.print(f"\n  Default AI  {active_ai}{suffix}  (sign-in not tested)")
     ui.console.print(f"  GPU         {ui.gpu()}")
+    names = ", ".join(name.capitalize() for name in browsers.detected())
+    ui.console.print(f"  Browsers    {names or 'No profiles detected'} (sign-in not tested)")
     if shutil.which("ffmpeg"):
         enc = produce.video_encoder(True)
         ui.console.print("  H.264       " + (enc + " selected automatically" if enc != "libx264"

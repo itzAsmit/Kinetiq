@@ -14,7 +14,7 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeEl
 from rich.table import Table
 from rich.text import Text
 
-from . import providers
+from . import browsers, providers
 
 console = Console(markup=False, highlight=False, emoji=False)
 MINT = "#5eead4"
@@ -116,6 +116,33 @@ def choose(title, options, default=0):
                 return key.lower()
             elif key in ("\x04", "\x1a"):
                 raise EOFError
+
+
+def choose_browser():
+    shortcuts = "123456789abcdefghijklmnoprstuvwxyz"  # Q is reserved for Cancel.
+    options = []
+    values = {}
+    for name, profiles in browsers.detected().items():
+        single = name in ("opera", "safari")
+        for path in (profiles[:1] if single else profiles):
+            index = len(options)
+            # Shortcuts are one keystroke. Additional profiles remain arrow-selectable.
+            key = shortcuts[index] if index < len(shortcuts) else str(index + 1)
+            label = name.capitalize()
+            if not single and len(profiles) > 1:
+                label += " · " + path.name
+            values[key] = name if single else f"{name}:{path.name}"
+            options.append((key, label, ""))
+    if not options:
+        console.print("  No supported browser profiles found. Sign in to YouTube in a browser "
+                      "and retry, or use a local video.", style=GOLD)
+        return None
+    console.print("  Choose the profile that can play this video. yt-dlp reads its cookies "
+                  "for this job only. Kinetiq does not save your selection.", style=GOLD)
+    if sys.platform == "win32":
+        console.print("  Exit the browser first if it locks its cookies while running.", style=MUTED)
+    selected = choose("Browser profiles", options + [("q", "Cancel", "")], default=len(options))
+    return values.get(selected)
 
 
 def _pick_provider(current=None, *, startup=False):
@@ -353,6 +380,8 @@ def summary(results, failures, waiting, elapsed):
                       style=GOLD)
     for result in results:
         console.print("\n  " + result["name"] + "  /  " + result["title"], style="bold " + BLUE)
+        if result.get("clip_note"):
+            console.print("  " + result["clip_note"], style=GOLD)
         table = Table(box=box.SIMPLE, expand=True, header_style="bold " + MUTED, padding=(0, 1))
         table.add_column("Rank", justify="right", style=MUTED)
         table.add_column("Score", justify="right", style="bold " + MINT)

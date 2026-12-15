@@ -17,7 +17,7 @@ import readchar
 from rich.console import Console
 
 from scripts import kinetiq, sc
-from scripts.sc import listen, subs
+from scripts.sc import browsers, listen, subs
 from scripts.sc import brains, cli, highlights, installation, media, pipeline, produce, providers, settings, transfer, updater, terminal as ui
 from scripts.sc.common import Problem, cancelled
 
@@ -335,8 +335,11 @@ class TerminalTests(unittest.TestCase):
             (work / "blocks").mkdir()
             (work / "blocks" / "0000.json").write_text(json.dumps(block))
             (work / "audio.webm").touch()
-            (work / "meta.json").write_text(json.dumps({"name": name, "title": "Demo [red]",
-                                                      "video_sizes": [[1920, 1080]], "_at": time.time()}))
+        def check_video(cmd, **kwargs):
+            self.assertIn("--check-formats", cmd)
+            self.assertIn("--simulate", cmd)
+            self.assertIn(cmd[-1], ("demo", "second"))
+            return json.dumps(dict(channel=cmd[-1], title="Demo [red]", width=1920, height=1080))
         self.stack.enter_context(patch.object(pipeline, "probe", return_value={"duration": 120}))
         self.stack.enter_context(patch.object(pipeline.listen, "chat_speed", return_value=[]))
         self.stack.enter_context(patch.object(ui, "gpu", return_value="Test adapter"))
@@ -344,7 +347,7 @@ class TerminalTests(unittest.TestCase):
         self.stack.enter_context(patch.object(brains, "choose", return_value="claude"))
         self.stack.enter_context(patch.object(settings, "load", return_value=settings.DEFAULTS))
         self.stack.enter_context(patch("scripts.sc.common.need"))
-        self.stack.enter_context(patch.object(media, "run", side_effect=AssertionError("network")))
+        self.stack.enter_context(patch.object(media, "run", side_effect=check_video))
         return root
 
     def test_flat_output_folders(self):
@@ -393,6 +396,35 @@ class TerminalTests(unittest.TestCase):
         self.assertIn("Unranked", self.output.getvalue())
         sheet = next((root / "out").rglob("POSTING.md")).read_text(encoding="utf-8")
         self.assertIn("Unranked", sheet)
+        self.assertIn("No highlights were ranked", sheet)
+        self.assertNotIn("qualified as a highlight", sheet)
+
+    def test_fewer_highlights_explained_in_summary_and_posting_sheet(self):
+        root = self.fixture()
+        answer = json.dumps([dict(start=i * 30, end=i * 30 + 20, score=score)
+                             for i, score in enumerate([92, 81, 40, 12])])
+
+        def render(i, pick, ctx, cfg, memory):
+            return dict(pick, file=f"{i}.mp4", look="crop", seconds=20)
+
+        with patch.object(settings, "load", side_effect=lambda opts: dict(settings.DEFAULTS, clips=opts["clips"])), \
+                patch.object(brains, "ask", return_value=answer), patch.object(produce, "make", side_effect=render):
+            self.assertEqual(cli.main(["clip", "demo", "--clips", "4"]), 0, self.output.getvalue())
+        note = "Saved 2 of 4 requested clips. Only 2 moments qualified as highlights."
+        self.assertIn(note, self.output.getvalue())
+        sheet = next((root / "out").rglob("POSTING.md")).read_text(encoding="utf-8")
+        self.assertIn(note, sheet)
+        self.assertNotIn("renders failed", self.output.getvalue())
+
+    def test_clip_count_note_distinguishes_selection_and_render_failures(self):
+        picks = [{"score": 90}, {"score": 85}]
+        self.assertEqual(pipeline.clip_count_note(2, picks, 2), "")
+        self.assertIn("Only 1 moment qualified as a highlight.", pipeline.clip_count_note(4, picks[:1], 1))
+        self.assertEqual(pipeline.clip_count_note(2, picks, 1),
+                         "Saved 1 of 2 requested clips. 1 selected clip could not be rendered.")
+        mixed = pipeline.clip_count_note(4, picks, 1)
+        self.assertIn("Only 2 moments qualified as highlights.", mixed)
+        self.assertIn("1 selected clip could not be rendered.", mixed)
 
     def test_sparse_speech_fallback_respects_section(self):
         words = [dict(s=i, e=i + 0.5, w="hello") for i in [61, 112, 114, 118]]
@@ -441,6 +473,7 @@ class TerminalTests(unittest.TestCase):
             ("Sign in to confirm your age", "age verification"),
             ("Sign in to confirm your identity", "requires sign-in"),
             ("HTTP Error 429: Too Many Requests", "rate-limiting"),
+            ("ERROR: Could not copy Chrome cookie database.", "Fully exit"),
         ]:
             exc = media.friendly(Problem(reason), link)
             self.assertIsInstance(exc, media.YouTubeAccess)
@@ -451,21 +484,27 @@ class TerminalTests(unittest.TestCase):
     def test_youtube_retry_is_opt_in_and_preserves_settings(self):
         args = ["clip", "https://youtu.be/example", "--clips", "2", "--brain", "codex"]
         self.stack.enter_context(patch.dict(sys.modules, {"sc": sc, "sc.cli": cli}))
+        detected = self.stack.enter_context(patch.object(browsers, "detected", return_value={
+            "chrome": [Path("Chrome/Default")], "helium": [Path("Helium/Default")]}))
         with patch.object(ui, "choose", side_effect=["1", "q"]), patch.object(
                 kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
             kinetiq.run_interactive(args)
             self.assertEqual(run.call_count, 2)
             for call in run.call_args_list:
                 self.assertEqual(call.args[0][2:], args)
+        detected.assert_not_called()
         with patch.object(ui, "choose", side_effect=["2", "q"]), patch.object(
                 kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
             kinetiq.run_interactive(args)
             self.assertEqual(run.call_count, 1)
-        with patch.object(ui, "choose", side_effect=["2", "3", "1"]), patch.object(
-                kinetiq.subprocess, "call", side_effect=[4, 4, 0]) as run:
+        with patch.object(ui, "choose", side_effect=["2", "2", "r", "1"]) as choose, patch.object(
+                kinetiq.subprocess, "call", side_effect=[4, 4, 4, 0]) as run:
             kinetiq.run_interactive(args)
-            self.assertEqual(run.call_args_list[1].args[0][2:], args + ["--cookies", "firefox"])
-            self.assertEqual(run.call_args_list[2].args[0][2:], args)
+            self.assertEqual([row[1] for row in choose.call_args_list[1].args[1]],
+                             ["Chrome", "Helium", "Cancel"])
+            for call in run.call_args_list[1:3]:
+                self.assertEqual(call.args[0][2:], args + ["--cookies", "helium:Default"])
+            self.assertEqual(run.call_args_list[3].args[0][2:], args)
         with patch.object(ui, "choose", return_value="3"), patch.object(
                 kinetiq, "prompt", return_value=f'"{Path(__file__).resolve()}"'), patch.object(
                 kinetiq.subprocess, "call", side_effect=[4, 0]) as run:
@@ -477,6 +516,69 @@ class TerminalTests(unittest.TestCase):
         with patch.object(media, "metadata", side_effect=media.YouTubeAccess("bot check")):
             self.assertEqual(cli.main(["clip", "https://youtu.be/example"]), cli.YOUTUBE_ACCESS_EXIT)
         self.assertIn("bot check", self.output.getvalue())
+
+    def test_access_denied_before_audio_even_with_cached_work(self):
+        root = self.fixture()
+        link = "https://youtu.be/example"
+        work = pipeline.work_dir(link)
+        for cached in (False, True):
+            if cached:
+                (work / "meta.json").write_text(json.dumps(dict(
+                    title="Old result", name="Creator", video_sizes=[[1920, 1080]], _at=time.time())))
+                (work / "audio.webm").write_bytes(b"prior audio")
+            with patch.object(media, "run", side_effect=Problem("Sign in to confirm your age")) as run, \
+                    patch.object(media, "audio") as audio, patch.object(listen, "scan") as scan, \
+                    patch.object(highlights, "pick") as rank, patch.object(produce, "make") as render:
+                self.assertEqual(cli.main(["clip", link]), cli.YOUTUBE_ACCESS_EXIT)
+            run.assert_called_once()
+            self.assertIn("--check-formats", run.call_args.args[0])
+            self.assertNotIn("--cookies-from-browser", run.call_args.args[0])
+            for step in (audio, scan, rank, render):
+                step.assert_not_called()
+            self.assertFalse((root / "out").exists())
+            self.assertFalse(list(work.glob("check-*")))
+        self.assertEqual((work / "audio.webm").read_bytes(), b"prior audio")
+        self.assertIn("1/5  Check video download failed", self.output.getvalue())
+        self.assertIn("age verification", self.output.getvalue())
+
+    def test_login_retry_rechecks_download_before_reusing_audio(self):
+        self.fixture()
+        link = "https://www.youtube.com/watch?v=example"
+        work = pipeline.work_dir(link)
+        (work / "audio.webm").write_bytes(b"cached audio")
+        verified = json.dumps(dict(title="Demo", channel="Creator", width=1920, height=1080,
+                                   formats=[dict(width=3840, height=2160, url="secret")]))
+        events = []
+
+        def check(cmd, **kwargs):
+            events.append("check")
+            self.assertIn("--check-formats", cmd)
+            self.assertIn("--simulate", cmd)
+            self.assertEqual(cmd[cmd.index("-f") + 1], "bv*[height>=?720][width>=?720][height<=?1080]")
+            self.assertEqual(cmd[cmd.index("--cookies-from-browser") + 1], "firefox")
+            return verified
+
+        def scan(audio, *args, **kwargs):
+            events.append("scan")
+            self.assertEqual(audio, work / "audio.webm")
+            return {"volume": []}
+
+        def render(i, pick, ctx, cfg, memory):
+            events.append("render")
+            self.assertEqual(ctx["resolution"], 1080)
+            self.assertIn("--cookies-from-browser", ctx["args"])
+            return dict(pick, file="clip.mp4", look="crop", seconds=22)
+
+        pick = dict(start=12, end=34, title="Demo", type="reaction", score=90)
+        with patch.object(settings, "load", return_value=dict(settings.DEFAULTS, video_height=1080)), \
+                patch.object(media, "run", side_effect=check), patch.object(transfer, "download") as fetch, \
+                patch.object(listen, "scan", side_effect=scan), \
+                patch.object(highlights, "pick", return_value=[pick]), patch.object(produce, "make", side_effect=render):
+            self.assertEqual(cli.main(["clip", link, "--cookies", "firefox"]), 0, self.output.getvalue())
+        self.assertEqual(events, ["check", "scan", "render"])
+        fetch.assert_not_called()
+        self.assertIn("reusing downloaded audio", self.output.getvalue())
+        self.assertFalse((work / "meta.json").exists())
 
     def test_local_file_is_not_downloaded_or_deleted(self):
         root = self.fixture()

@@ -1,21 +1,18 @@
-"""Download audio first, then bounded sections or a size-limited direct fallback."""
+"""Verify video access, download audio, then fetch the selected clip sections."""
 
+import json
 import shutil
 import tempfile
-import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import transfer
-from .common import Problem, probe, read_json, run, say, write_json
+from .common import Problem, probe, run, say
 
 DIRECT_LIMIT = 200 * 1024 * 1024
 MIN_HD = 720
-
-META_KEYS = ("id", "title", "channel", "uploader", "duration", "view_count", "live_status",
-             "is_live", "was_live", "webpage_url", "extractor_key", "timestamp",
-             "release_timestamp", "upload_date")
+VIDEO_ORDER = ("--format-sort-force", "-S", "res,fps,br")
 
 
 def source(value):
@@ -67,6 +64,10 @@ def friendly(exc, url):
     text = str(exc)
     low = text.lower()
     if is_youtube(url):
+        if "cookie" in low and ("could not copy" in low or "locked" in low):
+            # yt-dlp says "Chrome" even when it is reading another Chromium browser.
+            return YouTubeAccess("The selected browser's cookies may be locked. Fully exit "
+                                 "that browser, then retry with the same browser login.")
         if "not a bot" in low:
             return YouTubeAccess("YouTube requested a bot check. Open the video in your browser "
                                  "and complete any verification. Wait before retrying, or use "
@@ -80,7 +81,7 @@ def friendly(exc, url):
         if "sign in to confirm" in low or "login required" in low or "sign in to watch" in low:
             return YouTubeAccess("YouTube requires sign-in. Use --cookies with the browser "
                                  "where you can watch this video.")
-        if "cookie" in low and any(s in low for s in ("could not", "failed", "locked", "decrypt")):
+        if "cookie" in low and any(s in low for s in ("could not", "failed", "decrypt")):
             return YouTubeAccess("yt-dlp could not use the selected browser's cookies. "
                                  "Try another signed-in browser or a local video file.")
     if "kick" in url and ("403" in text or "forbidden" in low):
@@ -91,30 +92,43 @@ def friendly(exc, url):
     return exc if isinstance(exc, Problem) else Problem(text)
 
 
-def metadata(url, args, work, refresh=False):
-    cached = work / "meta.json"
-    meta = read_json(cached)
-    stale = meta and meta.get("live_status") == "is_live" and time.time() - meta.get("_at", 0) > 300
-    if meta and "video_sizes" in meta and not refresh and not stale and time.time() - meta.get("_at", 0) < 3600:
-        return meta
-    import json
+def _video_limits(resolution, max_height):
+    # Some direct links only expose dimensions after download. ffprobe checks the result.
+    limits = f"[height>=?{resolution}][width>=?{resolution}]"
+    if max_height is not None:
+        limits += f"[height<=?{max_height}]"
+    return limits
+
+
+def metadata(url, args, work, *, max_height=None):
+    """Test the selected video on every run, even when the audio is already cached."""
+    fmt = "bv*" + _video_limits(MIN_HD, max_height)
     try:
-        full = json.loads(run(["yt-dlp", "-J", *args, url], timeout=240))
+        # --check-formats makes a test download during format selection. Simulation
+        # stops there, before yt-dlp would transfer the full video.
+        with tempfile.TemporaryDirectory(dir=work, prefix="check-") as tmp:
+            cmd = ["yt-dlp", *args, "--simulate", "-J", "--check-formats", "-f", fmt,
+                   *VIDEO_ORDER, "--paths", f"temp:{tmp}", "--socket-timeout", "12",
+                   "--extractor-retries", "1", url]
+            full = json.loads(run(cmd, timeout=60))
     except Problem as exc:
-        raise friendly(exc, url) from None
-    meta = {k: full.get(k) for k in META_KEYS}
-    # Keep only public dimensions, never the signed media URLs from the format list.
-    meta["video_sizes"] = sorted({(f["width"], f["height"]) for f in full.get("formats") or [full]
-                                  if f.get("width") and f.get("height") and f.get("vcodec") != "none"
-                                  and not f.get("has_drm")})
+        error = friendly(exc, url)
+        if error is exc and "requested format is not available" in str(exc).lower():
+            message = "No downloadable HD video found. Check access and the 720p minimum."
+            if is_youtube(url):
+                raise YouTubeAccess(message + " Try a signed-in browser or a local HD file.") from None
+            raise Problem(message) from None
+        raise error from None
+    # Only the selected format was tested. Other advertised resolutions may be inaccessible.
+    meta = {k: full.get(k) for k in ("title", "channel", "uploader", "duration", "live_status", "extractor_key")}
+    width, height = full.get("width"), full.get("height")
+    meta["video_sizes"] = [(width, height)] if width and height else []
     meta["name"] = meta.get("channel") or meta.get("uploader") or "creator"
-    meta["_at"] = time.time()
-    write_json(cached, meta)
     return meta
 
 
 def hd_target(meta, max_height):
-    """Lock all attempts to the highest advertised resolution, including vertical videos."""
+    """Lock all attempts to the best available resolution, including vertical videos."""
     sizes = meta.get("video_sizes") or []
     if not sizes:  # Some direct links expose dimensions only after download.
         return MIN_HD
@@ -219,13 +233,9 @@ def video_slice(url, args, start, end, dest: Path, max_height=None, *, progress=
                 return dest, False
         except Problem:
             pass
-    # Unknown dimensions are allowed through selection but always verified by ffprobe.
-    limits = f"[height>=?{resolution}][width>=?{resolution}]"
-    if max_height is not None:
-        limits += f"[height<=?{max_height}]"
+    limits = _video_limits(resolution, max_height)
     best = f"bv*{limits}"
-    order = ["--format-sort-force", "-S", "res,fps,br"]
-    section = [*order, "--merge-output-format", "mp4", "--download-sections", f"*{start:.2f}-{end:.2f}",
+    section = [*VIDEO_ORDER, "--merge-output-format", "mp4", "--download-sections", f"*{start:.2f}-{end:.2f}",
                "--downloader-args", "ffmpeg_o:-progress pipe:1 -nostats"]
     if reuse_audio:
         # Seek over HTTPS in bounded ranges first. Then try segmented HLS at the same quality.
@@ -253,7 +263,7 @@ def video_slice(url, args, start, end, dest: Path, max_height=None, *, progress=
     stream = best if reuse_audio else f"b{limits}"
     direct = f"{stream}[protocol=https]/{stream}[protocol=http]"
     try:
-        full = _download(url, args, ["-f", direct, *order, "--downloader", "native", "--max-filesize",
+        full = _download(url, args, ["-f", direct, *VIDEO_ORDER, "--downloader", "native", "--max-filesize",
                                     str(DIRECT_LIMIT)], dest.parent / "direct.mp4", "Direct HD",
                          progress, timeout=300, limit=DIRECT_LIMIT, minimum=end,
                          require_audio=not reuse_audio, resolution=resolution)

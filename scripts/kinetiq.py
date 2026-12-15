@@ -61,7 +61,7 @@ def run_child(command, **kwargs):
 
 def run_interactive(args):
     from sc import terminal as ui
-    from sc.cli import BROWSERS, YOUTUBE_ACCESS_EXIT
+    from sc.cli import YOUTUBE_ACCESS_EXIT
 
     launcher = [sys.executable, str(Path(__file__).resolve())]
     login = []
@@ -69,24 +69,26 @@ def run_interactive(args):
         status = run_child([*launcher, *args, *login])
         if status != YOUTUBE_ACCESS_EXIT or args[0] != "clip" or args[1] == "--find":
             return
-        choice = ui.choose("YouTube access", [
+        options = [
             ("1", "Retry without login", "After verification"),
             ("2", "Use browser login", "This video only"),
             ("3", "Use a local video", "Keep clip settings"),
-            ("q", "Back to main menu", ""),
-        ], default=3)
+        ]
+        if login:
+            browser = login[1].partition(":")[0].capitalize()
+            options.append(("r", f"Retry with {browser}", "Same profile"))
+        choice = ui.choose("YouTube access", options + [("q", "Back to main menu", "")],
+                           default=len(options))
         if choice == "q":
             return
+        if choice == "r":
+            continue
         login = []
         if choice == "2":
-            ui.console.print("  Selecting a browser lets yt-dlp read its cookies for this job. "
-                             "Kinetiq does not save your selection.", style=ui.GOLD)
-            choices = [(str(i), name.capitalize(), "") for i, name in enumerate(BROWSERS, 1)]
-            selected = ui.choose("Signed-in browser", choices + [("q", "Cancel", "")],
-                                 default=len(choices))
-            if selected == "q":
+            selected = ui.choose_browser()
+            if not selected:
                 return
-            login = ["--cookies", BROWSERS[int(selected) - 1]]
+            login = ["--cookies", selected]
         elif choice == "3":
             while True:
                 value = prompt("Local video path [Enter to cancel] >", optional=True)

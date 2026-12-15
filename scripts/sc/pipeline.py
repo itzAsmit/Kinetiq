@@ -31,11 +31,30 @@ def section_bounds(opts, total, work):
     return lo, hi
 
 
+def clip_count_note(requested, picks, saved):
+    """Explain selection and rendering shortfalls separately for each video."""
+    if saved >= requested:
+        return ""
+    selected = len(picks)
+    note = f"Saved {saved} of {requested} requested clips."
+    if selected < requested:
+        if picks[0]["score"] is None:
+            note += " No highlights were ranked, so Kinetiq used the section with the most speech."
+        elif selected == 1:
+            note += " Only 1 moment qualified as a highlight."
+        else:
+            note += f" Only {selected} moments qualified as highlights."
+    if selected > saved:
+        missed = selected - saved
+        note += f" {missed} selected clip{'s' if missed != 1 else ''} could not be rendered."
+    return note
+
+
 def process(url, opts, cfg, job):
     watch = Stopwatch()
-    job.begin("1/5  Metadata")
     local = isinstance(url, Path)
-    with watch.lap("look up"):
+    job.begin("1/5  Check file" if local else "1/5  Check video download")
+    with watch.lap("check video"):
         if local:
             stat = url.stat()
             work = work_dir(f"local:{url}:{stat.st_size}:{stat.st_mtime_ns}")
@@ -47,10 +66,12 @@ def process(url, opts, cfg, job):
         else:
             args = media.ytdlp_args(url, opts.cookies)
             work = work_dir(url)
-            meta = media.metadata(url, args, work)
+            meta = media.metadata(url, args, work, max_height=cfg["video_height"])
             resolution = media.hd_target(meta, cfg["video_height"])
             if meta.get("video_sizes"):
-                say(f"Best source · {resolution}p · same resolution on retries", "good")
+                say(f"Video download verified · {resolution}p · same resolution on retries", "good")
+            else:
+                say("Video download verified · resolution will be checked at render", "good")
     tag(meta["name"][:18])
     job.label = meta["name"][:16]
     live = meta.get("live_status") == "is_live"
@@ -119,12 +140,15 @@ def process(url, opts, cfg, job):
 
     summary = (f"{human(hi - lo)} of stream -> {len(made)} clip(s) in {human(watch.total())} ("
                + ", ".join(f"{k} {human(v)}" for k, v in watch.parts.items()) + ")")
+    note = clip_count_note(cfg["clips"], picks, len(made))
+    if note:
+        summary += "\n\n" + note
     posting_sheet(outdir, video, made, summary, lo, hi)
     write_json(work / "progress.json", {"done_until": hi, "at": datetime.datetime.now().isoformat()})
     if not local and not opts.keep_audio and not live and len(made) == len(picks):
         audio.unlink(missing_ok=True)
     return {"name": meta["name"], "title": meta["title"], "outdir": outdir, "clips": made,
-            "summary": summary, "times": watch.parts, "elapsed": watch.total(),
+            "summary": summary, "clip_note": note, "times": watch.parts, "elapsed": watch.total(),
             "covered": hi - lo, "missed": len(picks) - len(made)}
 
 
