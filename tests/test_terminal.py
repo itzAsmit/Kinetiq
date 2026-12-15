@@ -492,42 +492,54 @@ class TerminalTests(unittest.TestCase):
         detected = self.stack.enter_context(patch.object(browsers, "detected", return_value={
             "chrome": [Path("Chrome/Default")], "helium": [Path("Helium/Default")]}))
         with patch.object(ui, "choose", side_effect=["1", "q"]), patch.object(
-                kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
+                cli, "main", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
             kinetiq.run_interactive(args)
             self.assertEqual(run.call_count, 2)
             for call in run.call_args_list:
-                self.assertEqual(call.args[0][2:], args)
+                self.assertEqual(call.args[0], args)
+                self.assertFalse(call.kwargs["login_retry"])
         detected.assert_not_called()
         with patch.object(ui, "choose", side_effect=["2", "q"]), patch.object(
-                kinetiq.subprocess, "call", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
+                cli, "main", return_value=cli.YOUTUBE_ACCESS_EXIT) as run:
             kinetiq.run_interactive(args)
             self.assertEqual(run.call_count, 1)
         with patch.object(ui, "choose", side_effect=["2", "2", "r", "1"]) as choose, patch.object(
-                kinetiq.subprocess, "call", side_effect=[4, 4, 4, 0]) as run:
+                cli, "main", side_effect=[4, 4, 4, 0]) as run:
             kinetiq.run_interactive(args)
             self.assertEqual([row[1] for row in choose.call_args_list[1].args[1]],
                              ["Chrome", "Helium", "Cancel"])
             for call in run.call_args_list[1:3]:
-                self.assertEqual(call.args[0][2:], args + ["--cookies", "helium:Default"])
-            self.assertEqual(run.call_args_list[3].args[0][2:], args)
+                self.assertEqual(call.args[0], args + ["--cookies", "helium:Default"])
+                self.assertTrue(call.kwargs["login_retry"])
+            self.assertEqual(run.call_args_list[3].args[0], args)
+            self.assertFalse(run.call_args_list[3].kwargs["login_retry"])
         with patch.object(ui, "choose", return_value="3"), patch.object(
                 kinetiq, "prompt", return_value=f'"{Path(__file__).resolve()}"'), patch.object(
-                kinetiq.subprocess, "call", side_effect=[4, 0]) as run:
+                cli, "main", side_effect=[4, 0]) as run:
             kinetiq.run_interactive(args)
-            self.assertEqual(run.call_args.args[0][2:], ["clip", str(Path(__file__).resolve()), *args[2:]])
+            self.assertEqual(run.call_args.args[0], ["clip", str(Path(__file__).resolve()), *args[2:]])
         with patch.object(ui, "choose", side_effect=["4", "r", "1"]), patch.object(
                 kinetiq, "prompt", return_value=f'"{Path(__file__).resolve()}"'), patch.object(
-                kinetiq.subprocess, "call", side_effect=[4, 4, 4, 0]) as run:
+                cli, "main", side_effect=[4, 4, 4, 0]) as run:
             kinetiq.run_interactive(args)
             for call in run.call_args_list[1:3]:
-                self.assertEqual(call.args[0][2:], args + ["--cookies-file", str(Path(__file__).resolve())])
-            self.assertEqual(run.call_args.args[0][2:], args)
+                self.assertEqual(call.args[0], args + ["--cookies-file", str(Path(__file__).resolve())])
+                self.assertTrue(call.kwargs["login_retry"])
+            self.assertEqual(run.call_args.args[0], args)
 
     def test_youtube_access_exit(self):
         self.fixture()
-        with patch.object(media, "metadata", side_effect=media.YouTubeAccess("bot check")):
+        with patch.object(media, "metadata", side_effect=media.LoginRequired("bot check")):
             self.assertEqual(cli.main(["clip", "https://youtu.be/example"]), cli.YOUTUBE_ACCESS_EXIT)
         self.assertIn("bot check", self.output.getvalue())
+
+    def test_interactive_no_login_menu_for_rate_limit_or_missing_formats(self):
+        self.fixture()
+        self.stack.enter_context(patch.dict(sys.modules, {"sc": sc, "sc.cli": cli}))
+        for error in ("HTTP Error 429", "Requested format is not available"):
+            with patch.object(media, "run", side_effect=Problem(error)), patch.object(ui, "choose") as menu:
+                self.assertEqual(kinetiq.run_interactive(["clip", "https://youtu.be/example"]), 1)
+                menu.assert_not_called()
 
     def test_access_denied_before_audio_even_with_cached_work(self):
         root = self.fixture()
@@ -564,7 +576,12 @@ class TerminalTests(unittest.TestCase):
         login = self.stack.enter_context(patch.object(browsers, "_youtube_login"))
 
         def check(cmd, **kwargs):
-            events.append("check")
+            if "--cookies" not in cmd:
+                events.append("anonymous")
+                login.assert_not_called()
+                self.assertNotIn("--cookies-from-browser", cmd)
+                raise Problem("Sign in to confirm you're not a bot")
+            events.append("signed in")
             self.assertIn("--check-formats", cmd)
             self.assertIn("--simulate", cmd)
             fmt = cmd[cmd.index("-f") + 1]
@@ -581,7 +598,8 @@ class TerminalTests(unittest.TestCase):
         def render(i, pick, ctx, cfg, memory):
             events.append("render")
             self.assertEqual(ctx["resolution"], 1080)
-            path = Path(ctx["args"][ctx["args"].index("--cookies") + 1])
+            args = ctx["fetch"](lambda url, args: args)
+            path = Path(args[args.index("--cookies") + 1])
             self.assertEqual(path, login.call_args.args[1])
             self.assertTrue(path.is_file())
             return dict(pick, file="clip.mp4", look="crop", seconds=22)
@@ -592,7 +610,7 @@ class TerminalTests(unittest.TestCase):
                 patch.object(listen, "scan", side_effect=scan), \
                 patch.object(highlights, "pick", return_value=[pick]), patch.object(produce, "make", side_effect=render):
             self.assertEqual(cli.main(["clip", link, "--cookies", "firefox"]), 0, self.output.getvalue())
-        self.assertEqual(events, ["check", "scan", "render"])
+        self.assertEqual(events, ["anonymous", "signed in", "scan", "render"])
         login.assert_called_once()
         self.assertEqual(login.call_args.args[0], "firefox")
         self.assertFalse(login.call_args.args[1].exists())

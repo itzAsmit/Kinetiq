@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from yt_dlp import YoutubeDL
 from yt_dlp.cookies import YoutubeDLCookieJar
 
-from scripts.sc import browsers, cli, media, settings, transfer
+from scripts.sc import browsers, cli, discover, media, settings, transfer
 from scripts.sc.common import Problem
 
 
@@ -215,3 +215,82 @@ class DownloadTests(unittest.TestCase):
             with browsers.job_login(path, youtube=True):
                 self.fail("invalid file accepted")
         self.assertNotIn("invalid-secret", str(error.exception))
+
+    def test_guest_success_skips_even_a_missing_profile_or_cookie_file(self):
+        for option, value in [("--cookies", "chrome:Profile 2"),
+                              ("--cookies-file", str(self.root / "absent.txt"))]:
+            with patch.object(browsers, "detected") as detected, patch.object(
+                    browsers, "job_login") as login:
+                opts = cli.parser().parse_args(["clip", URL, option, value])
+                with media.download_session(URL, opts.cookies) as fetch:
+                    for _ in range(3):
+                        args = fetch(lambda url, args: args)
+                        self.assertNotIn("--cookies", args)
+                        self.assertNotIn("--cookies-from-browser", args)
+                detected.assert_not_called()
+                login.assert_not_called()
+
+    def test_block_during_video_retries_only_that_download(self):
+        calls = []
+        def download(cmd, folder, *args, **kwargs):
+            calls.append(cmd)
+            self.assertNotIn("--download-sections", cmd)
+            if "--cookies" not in cmd:
+                raise Problem("HTTP Error 403: Forbidden")
+            (folder / "source.137.mp4").write_bytes(b"video")
+
+        with patch.object(transfer, "download", side_effect=download), \
+                patch.object(browsers, "_youtube_login") as read, \
+                patch.object(media, "probe", return_value=VIDEO), \
+                media.download_session(URL, "firefox") as fetch:
+            preflight = Mock(return_value={})
+            fetch(preflight)
+            read.assert_not_called()
+            plan = media.DownloadPlan(total=120, video_bytes=1024)
+            path, full = fetch(media.video_slice, 5, 35, self.dest, plan=plan,
+                               resolution=1080, cached_audio=True)
+            self.assertTrue(full)
+            self.assertTrue(path.is_file())
+            preflight.assert_called_once()
+            self.assertEqual(len(calls), 2)
+            self.assertNotIn("--cookies", calls[0])
+            current = fetch(lambda url, args: args)
+            cookie_path = Path(current[current.index("--cookies") + 1])
+            self.assertIn(str(cookie_path), calls[1])
+            read.assert_called_once_with("firefox", cookie_path)
+        self.assertFalse(cookie_path.exists())
+
+    def test_guest_search_uses_supplied_file_only_after_sign_in_request(self):
+        source = self.root / "login.txt"
+        source.write_text(COOKIES, encoding="utf-8")
+        denied = Problem("Sign in to confirm you're not a bot")
+        with patch.object(discover, "run", side_effect=[denied, '{"entries":[{"id":"example"}]}']) as run:
+            found = discover.youtube("gaming", "week", cookies=source)
+        self.assertEqual(len(found), 1)
+        first, retry = [call.args[0] for call in run.call_args_list]
+        self.assertNotIn("--cookies", first)
+        copy = Path(retry[retry.index("--cookies") + 1])
+        self.assertNotEqual(copy, source)
+        self.assertFalse(copy.exists())
+        self.assertEqual(source.read_text(), COOKIES)
+
+    def test_no_login_for_stalls_missing_formats_or_rate_limits(self):
+        with patch.object(browsers, "job_login") as login:
+            for reason in ("No download progress", "Requested format is not available", "HTTP Error 429"):
+                with media.download_session(URL, "chrome") as fetch, patch.object(
+                        media, "run", side_effect=Problem(reason)) as run:
+                    with self.assertRaises(Problem):
+                        fetch(media.metadata, self.root)
+                    run.assert_called_once()
+            login.assert_not_called()
+
+    def test_rejected_login_does_not_loop_and_menu_retry_skips_guest(self):
+        for retry, calls in [(False, 2), (True, 1)]:
+            with patch.object(browsers, "_youtube_login") as read, \
+                    media.download_session(URL, "firefox", login_retry=retry) as fetch, \
+                    patch.object(media, "run", side_effect=Problem("Login required")) as run:
+                with self.assertRaises(media.LoginRequired):
+                    fetch(media.metadata, self.root)
+                self.assertEqual(run.call_count, calls)
+                self.assertIn("--cookies", run.call_args.args[0])
+                read.assert_called_once()

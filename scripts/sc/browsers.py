@@ -118,10 +118,7 @@ def cookie_spec(value):
 
 
 def cookie_file(value):
-    path = Path(value.strip().strip('"').strip("'")).expanduser()
-    if not path.is_file():
-        raise ValueError("Choose an existing Netscape cookies.txt file.")
-    return path.resolve()
+    return Path(value.strip().strip('"').strip("'")).expanduser()
 
 
 def _youtube_domain(domain):
@@ -172,6 +169,11 @@ class LoginError(Exception):
 @contextmanager
 def job_login(login, *, youtube):
     """Isolate writable cookies between workers and remove them on exit or Ctrl+C."""
+    if isinstance(login, str):
+        try:
+            login = cookie_spec(login)
+        except ValueError as exc:
+            raise LoginError(str(exc)) from None
     if not login or (not youtube and not isinstance(login, Path)):
         yield login
         return

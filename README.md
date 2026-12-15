@@ -116,9 +116,11 @@ Kinetiq lets active transfers finish and stops a transfer after 45 seconds witho
 
 ### Optional YouTube login
 
-Kinetiq starts without a login unless you select one. It ignores external yt-dlp configuration files. If YouTube requests verification, complete any checks in your browser. The retry menu lets you try again anonymously, select **Use browser login**, choose **Use cookies.txt**, or switch to a local file.
+Kinetiq tries each YouTube video anonymously first, even with `--cookies` or `--cookies-file`. It ignores external yt-dlp configuration files. If YouTube blocks access, Kinetiq retries the blocked step once with the login you supplied and reuses it for that video. Successful anonymous downloads never read your browser profile or cookie file.
 
-On Windows, fully exit the selected browser if it locks its cookies. Press **R** to retry with the same profile. Kinetiq reads the profile once for a YouTube video. After the download check succeeds you can reopen the browser.
+If you haven't supplied a login, an interactive single-video run offers **Use browser login**, **Use cookies.txt**, another anonymous attempt or a local file. Complete any verification YouTube requests in your browser. Slow transfers, unavailable resolutions and HTTP 429 rate limits do not trigger a login.
+
+On Windows, you can leave the browser open for the anonymous attempt. If Kinetiq asks for a login and the browser locks its cookies, fully exit that browser and press **R** to retry with the same profile. Once Kinetiq has read the profile you can reopen the browser.
 
 ```sh
 kinetiq clip "URL" --cookies chrome

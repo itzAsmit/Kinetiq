@@ -60,15 +60,17 @@ def run_child(command, **kwargs):
 
 
 def run_interactive(args):
-    from sc import terminal as ui
-    from sc.cli import YOUTUBE_ACCESS_EXIT
+    """Offer the same login choices for a menu job and a single link at a terminal."""
+    from sc import cli, terminal as ui
 
-    launcher = [sys.executable, str(Path(__file__).resolve())]
     login = []
     while True:
-        status = run_child([*launcher, *args, *login])
-        if status != YOUTUBE_ACCESS_EXIT or args[0] != "clip" or args[1] == "--find":
-            return
+        status = cli.main([*args, *login], login_retry=bool(login))
+        if status != cli.YOUTUBE_ACCESS_EXIT:
+            return status
+        original = cli.parser().parse_args(args)
+        if original.find or original.cookies or len(original.urls) != 1:
+            return status
         options = [
             ("1", "Retry without login", "After verification"),
             ("2", "Use browser login", "This video only"),
@@ -82,29 +84,30 @@ def run_interactive(args):
                 browser = login[1].partition(":")[0].capitalize()
                 options.append(("r", f"Retry with {browser}", "Same profile"))
         choice = ui.choose("YouTube access", options + [("q", "Back to main menu", "")],
-                           default=len(options))
+                           default=len(options) - 1 if login else 1)
         if choice == "q":
-            return
+            return status
         if choice == "r":
             continue
         login = []
         if choice == "2":
             selected = ui.choose_browser()
             if not selected:
-                return
+                return status
             login = ["--cookies", selected]
         elif choice in ("3", "4"):
             label = "Local video" if choice == "3" else "Netscape cookies.txt"
             while True:
                 value = prompt(f"{label} path [Enter to cancel] >", optional=True)
                 if not value:
-                    return
+                    return status
                 path = Path(value.strip('"').strip("'")).expanduser()
                 if path.is_file():
                     if choice == "4":
                         login = ["--cookies-file", str(path.resolve())]
                     else:
-                        args = ["clip", str(path.resolve()), *args[2:]]
+                        args = args.copy()
+                        args[args.index(original.urls[0])] = str(path.resolve())
                     break
                 ui.console.print("  File not found.", style=ui.GOLD)
 
@@ -194,7 +197,7 @@ def menu():
                 args.extend(["--brain", brain])
                 if model:
                     args.extend(["--model", model])
-        run_interactive(args)
+        run_child([sys.executable, str(Path(__file__).resolve()), *args])
         ui.console.print()
 
 
@@ -247,6 +250,8 @@ def main():
     os.environ["PATH"] = str(VENV_PY.parent) + os.pathsep + os.environ.get("PATH", "")
     from sc.cli import main as cli_main
     try:
+        if args[0] == "clip" and sys.stdin.isatty():
+            return run_interactive(args)
         return cli_main(args) or 0
     except ModuleNotFoundError as exc:
         print(f"Missing dependency {exc.name}. Run kinetiq setup.", file=sys.stderr)

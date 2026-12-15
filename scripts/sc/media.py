@@ -3,12 +3,13 @@
 import json
 import shutil
 import tempfile
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import transfer
+from . import browsers, transfer
 from .common import Problem, probe, run, say
 
 SMALL_VIDEO = 200 * 1024 * 1024
@@ -55,12 +56,51 @@ def ytdlp_args(url, cookies=None):
 
 
 class YouTubeAccess(Problem):
-    """A single YouTube source can be retried interactively."""
+    """Stop this source without repeating the same failure for each clip."""
+
+
+class LoginRequired(YouTubeAccess):
+    """YouTube rejected the guest request and a login may help."""
+
+
+class LoginFailed(YouTubeAccess):
+    """The selected login was unusable. Offer another one interactively."""
 
 
 def is_youtube(url):
     host = (urlsplit(url).hostname or "").lower()
     return host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+
+
+@contextmanager
+def download_session(url, cookies=None, *, login_retry=False):
+    """Try YouTube anonymously. Retry only the blocked operation with the chosen login."""
+    youtube = is_youtube(url)
+    args = ytdlp_args(url)
+    with ExitStack() as stack:
+        def sign_in():
+            nonlocal args, cookies
+            try:
+                login = stack.enter_context(browsers.job_login(cookies, youtube=youtube))
+            except browsers.LoginError as exc:
+                raise (LoginFailed if youtube else Problem)(str(exc)) from None
+            args = ytdlp_args(url, login)
+            cookies = None  # Only one login attempt per session.
+
+        def fetch(operation, *pos, **kwargs):
+            try:
+                return operation(url, args, *pos, **kwargs)
+            except LoginRequired:
+                if not cookies:
+                    raise
+            say("YouTube blocked anonymous access. Retrying with the selected login.", "step")
+            sign_in()
+            return operation(url, args, *pos, **kwargs)
+
+        # The interactive menu has already tried this video anonymously.
+        if cookies and (login_retry or not youtube):
+            sign_in()
+        yield fetch
 
 
 def friendly(exc, url):
@@ -70,24 +110,27 @@ def friendly(exc, url):
     if is_youtube(url):
         if "cookie" in low and ("could not copy" in low or "locked" in low):
             # yt-dlp says "Chrome" even when it is reading another Chromium browser.
-            return YouTubeAccess("The selected browser's cookies may be locked. Fully exit "
-                                 "that browser, then retry with the same browser login.")
-        if "not a bot" in low:
-            return YouTubeAccess("YouTube requested a bot check. Open the video in your browser "
-                                 "and complete any verification. Wait before retrying, or use "
-                                 "--cookies with your signed-in browser or --cookies-file PATH.")
+            return LoginFailed("The selected browser's cookies may be locked. Fully exit "
+                               "that browser, then retry with the same browser login.")
         if "429" in low and ("http" in low or "too many requests" in low):
             return YouTubeAccess("YouTube is rate-limiting requests (HTTP 429). "
                                  "Wait before retrying or use a local video file.")
+        if "not a bot" in low:
+            return LoginRequired("YouTube requested a bot check. Open the video in your browser "
+                                 "and complete any verification. Wait before retrying, or use "
+                                 "--cookies with your signed-in browser or --cookies-file PATH.")
         if "confirm your age" in low or "age-restricted" in low or "age restricted" in low:
-            return YouTubeAccess("YouTube requires age verification. Use --cookies with a browser "
+            return LoginRequired("YouTube requires age verification. Use --cookies with a browser "
                                  "signed in to an account that can watch this video.")
-        if "sign in to confirm" in low or "login required" in low or "sign in to watch" in low:
-            return YouTubeAccess("YouTube requires sign-in. Use --cookies with the browser "
+        if any(s in low for s in ("sign in to confirm", "login required", "sign in to watch",
+                                  "private video", "members-only", "join this channel")):
+            return LoginRequired("YouTube requires sign-in. Use --cookies with the browser "
                                  "where you can watch this video.")
+        if any(s in low for s in ("http error 401", "http error 403", "http 401", "http 403")):
+            return LoginRequired("YouTube rejected the download. Try a signed-in profile or a local file.")
         if "cookie" in low and any(s in low for s in ("could not", "failed", "decrypt")):
-            return YouTubeAccess("yt-dlp could not use the selected browser's cookies. "
-                                 "Try another signed-in browser or a local video file.")
+            return LoginFailed("yt-dlp could not use the selected browser's cookies. "
+                               "Try another signed-in browser or a local video file.")
     if "kick" in url and ("403" in text or "forbidden" in low):
         return Problem("Kick blocked the download. Run again with --cookies chrome.")
     if "subscriber" in low or "sub-only" in low or "only available to" in low:
@@ -130,7 +173,7 @@ def metadata(url, args, work, *, max_height=None):
         if error is exc and "requested format is not available" in str(exc).lower():
             message = "No downloadable 1080p or 720p video found."
             if is_youtube(url):
-                raise YouTubeAccess(message + " Try a signed-in browser or a local HD file.") from None
+                raise YouTubeAccess(message + " Try a local HD file.") from None
             raise Problem(message) from None
         raise error from None
     # Only the selected format was tested. Other advertised resolutions may be inaccessible.
@@ -301,7 +344,10 @@ def _whole_video(url, args, path, plan, minimum, progress, qualities, reuse_audi
                          limit=limit, minimum=minimum, require_audio=not reuse_audio,
                          qualities=qualities)
     except Problem as exc:
-        raise friendly(exc, url) from None
+        error = friendly(exc, url)
+        if isinstance(error, LoginRequired):
+            plan.tried_full = False
+        raise error from None
 
 
 def video_slice(url, args, start, end, dest: Path, max_height=None, *, progress=None, live=False,

@@ -47,12 +47,14 @@ class BrowserTests(unittest.TestCase):
         url = "https://youtu.be/example"
         parser = cli.parser()
         opts = parser.parse_args(["clip", url, "--cookies", "helium"])
-        args = media.ytdlp_args(url, opts.cookies)
-        self.assertEqual(args[-2:], ["--cookies-from-browser", expected])
+        self.assertEqual(browsers.cookie_spec(opts.cookies), expected)
         opts = parser.parse_args(["find", "--topic", "game", "--cookies", "helium:Default"])
-        with patch.object(discover, "_listing", return_value=[]) as listing:
+        with patch.object(discover, "run", return_value="{}") as listing, patch.object(
+                browsers, "_youtube_login") as login:
             discover.youtube("game", "week", cookies=opts.cookies)
-        self.assertEqual(listing.call_args.args[-1][-2:], ["--cookies-from-browser", expected])
+        login.assert_not_called()
+        self.assertNotIn("--cookies-from-browser", listing.call_args.args[0])
+        self.assertNotIn("--cookies", listing.call_args.args[0])
         self.assertNotIn("--cookies-from-browser", media.ytdlp_args(url))
         self.assertEqual(browsers.cookie_spec("firefox"), "firefox")
 

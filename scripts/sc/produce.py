@@ -101,8 +101,8 @@ def make(index, pick, ctx, cfg, memory):
     else:
         ctx["detail"]("Fetch video")
         first, last = max(0, start - PAD), min(ctx["total"], end + PAD)
-        part, direct = media.video_slice(
-            ctx["url"], ctx["args"], first, last, clips_dir / f"slice_{first:.2f}_{last:.2f}.mp4",
+        part, direct = ctx["fetch"](
+            media.video_slice, first, last, clips_dir / f"slice_{first:.2f}_{last:.2f}.mp4",
             cfg["video_height"], progress=ctx["transfer"], live=ctx["live"],
             cached_audio=ctx["audio"].is_file(), resolution=ctx["resolution"], plan=ctx["plan"])
         ctx["downloads"].add(part)

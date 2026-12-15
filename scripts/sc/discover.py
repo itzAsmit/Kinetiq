@@ -9,9 +9,8 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import browsers
+from . import media
 from .common import DATA, Problem, run, say
-from .media import ytdlp_args
 
 WHEN = {"hour": 1, "today": 2, "week": 3, "month": 4}
 SORT_BY_VIEWS = 3
@@ -25,11 +24,17 @@ def _search_filter(when):
     return base64.b64encode(raw).decode()
 
 
-def _listing(url, limit, args):
+def _query(page, args, *, limit=None, url=None):
+    listing = ["--flat-playlist", "--playlist-end", str(limit)] if limit else []
     try:
-        out = run(["yt-dlp", "--flat-playlist", "--playlist-end", str(limit), "-J", *args, url],
-                  timeout=150)
-        return json.loads(out).get("entries") or []
+        return json.loads(run(["yt-dlp", *listing, "-J", *args, url or page], timeout=150))
+    except Problem as exc:
+        raise media.friendly(exc, page) from None
+
+
+def _listing(url, limit, fetch):
+    try:
+        return fetch(_query, limit=limit).get("entries") or []
     except (Problem, ValueError) as exc:
         say(f"could not read {url} ({exc})", "warn")
         return []
@@ -39,7 +44,9 @@ def youtube(query, when, limit=20, cookies=None):
     url = ("https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
            + "&sp=" + urllib.parse.quote(_search_filter(when)))
     found = []
-    for e in _listing(url, limit, ytdlp_args("youtube", cookies)):
+    with media.download_session(url, cookies) as fetch:
+        entries = _listing(url, limit, fetch)
+    for e in entries:
         if not e.get("id") or e.get("ie_key", "Youtube") not in ("Youtube", None):
             continue
         found.append({
@@ -69,19 +76,18 @@ def watchlist_entries(topic):
 
 
 def _newest(platform, handle, words, max_age_h, cookies):
-    with browsers.job_login(cookies, youtube=platform == "youtube") as login:
-        return _newest_video(platform, handle, words, max_age_h, login)
-
-
-def _newest_video(platform, handle, words, max_age_h, cookies):
     if platform == "twitch":
         page = f"https://www.twitch.tv/{handle}/videos?filter=archives&sort=time"
     elif platform == "youtube":
         page = f"https://www.youtube.com/{handle if handle.startswith('@') else '@' + handle}/streams"
     else:
         page = f"https://kick.com/{handle}/videos"
-    args = ytdlp_args(page, cookies)
-    for e in _listing(page, 4, args):
+    with media.download_session(page, cookies) as fetch:
+        return _newest_video(platform, page, words, max_age_h, fetch)
+
+
+def _newest_video(platform, page, words, max_age_h, fetch):
+    for e in _listing(page, 4, fetch):
         title = e.get("title") or ""
         if words and not any(w in title.lower() for w in words):
             continue
@@ -89,7 +95,7 @@ def _newest_video(platform, handle, words, max_age_h, cookies):
         if not url.startswith("http"):
             url = f"https://www.youtube.com/watch?v={e.get('id')}"
         try:
-            full = json.loads(run(["yt-dlp", "-J", *args, url], timeout=150))
+            full = fetch(_query, url=url)
         except (Problem, ValueError):
             continue
         when = full.get("timestamp") or full.get("release_timestamp") or 0
@@ -107,8 +113,7 @@ def find(topic, words, cfg, count=5, search=None, cookies=None):
     """Biggest first, at most one per creator, titles must match the topic words."""
     query = search or " ".join(x for x in (topic, cfg["search_suffix"]) if x)
     say(f'searching YouTube for "{query}" ({cfg["search_when"]})...', "step")
-    with browsers.job_login(cookies, youtube=True) as login:
-        found = youtube(query, cfg["search_when"], cookies=login)
+    found = youtube(query, cfg["search_when"], cookies=cookies)
     people = watchlist_entries(topic)
     if people:
         say(f"checking {len(people)} creator(s) on your watchlist...", "step")

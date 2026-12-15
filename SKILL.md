@@ -98,8 +98,8 @@ kinetiq clip URL --topic "GTA 6" --new-only                  # live stream: only
 | `--parallel N` | streams processed at the same time (default 2) |
 | `--section A-B` | only that part, `h:mm:ss-h:mm:ss` |
 | `--new-only` | continue from where the last run on this stream ended |
-| `--cookies chrome` | use the browser login: age-restricted YouTube, Kick, sub-only Twitch VODs |
-| `--cookies-file PATH` | use a private temporary copy of a user-supplied Netscape cookies.txt file instead of a browser profile |
+| `--cookies chrome` | on YouTube, use the selected browser only if anonymous access is blocked. Also supports Kick and sub-only Twitch VODs |
+| `--cookies-file PATH` | use a private temporary copy of a user-supplied Netscape cookies.txt file. YouTube tries anonymous access first |
 | `--download-mode auto/full/sections` | automatic choice, one resumable video without the automatic size cap, or only the clip sections |
 | `--layout stack/crop/blur` | force one look (default auto) |
 | `--cam x,y,w,h` | facecam box as fractions of the frame, if auto framing gets it wrong |

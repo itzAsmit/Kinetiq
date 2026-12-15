@@ -14,17 +14,10 @@ YOUTUBE_ACCESS_EXIT = 4
 
 
 def _browser(value):
-    try:
-        return browsers.cookie_spec(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from None
-
-
-def _cookie_file(value):
-    try:
-        return browsers.cookie_file(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from None
+    # Profile discovery is deferred until a download actually needs the login.
+    if value.partition(":")[0].lower() not in browsers.SUPPORTED:
+        raise argparse.ArgumentTypeError("Choose a supported browser: " + ", ".join(browsers.SUPPORTED))
+    return value
 
 
 def _common(p):
@@ -32,10 +25,11 @@ def _common(p):
     p.add_argument("--keywords", help="comma-separated words a title must contain (default: the topic)")
     login = p.add_mutually_exclusive_group()
     login.add_argument("--cookies", type=_browser, metavar="BROWSER[:PROFILE]",
-                       help='use a browser login for this job, e.g. helium or "helium:Profile 1". '
+                       help='browser login for this job if YouTube blocks anonymous access, '
+                            'e.g. helium or "helium:Profile 1". '
                             'Supported browsers: ' + ", ".join(browsers.SUPPORTED))
-    login.add_argument("--cookies-file", "--cookie-file", dest="cookies", type=_cookie_file,
-                       metavar="PATH", help="use a private temporary copy of a Netscape cookies.txt file")
+    login.add_argument("--cookies-file", "--cookie-file", dest="cookies", type=browsers.cookie_file,
+                       metavar="PATH", help="use a private copy of cookies.txt if YouTube blocks anonymous access")
 
 
 def parser():
@@ -143,8 +137,9 @@ def doctor():
     return 0 if ok else 1
 
 
-def main(argv):
+def main(argv, *, login_retry=False):
     opts = parser().parse_args(argv)
+    opts.login_retry = login_retry
     from . import brains, discover, media, pipeline, produce, settings, terminal as ui
     from .common import DATA, Problem, cancelled, check_cancelled, keywords_for, need, say, tag
 
@@ -249,7 +244,7 @@ def main(argv):
                         cancelled.set()
                         raise
 
-        if len(urls) == 1 and failed and isinstance(failed[0][1], media.YouTubeAccess):
+        if len(urls) == 1 and failed and isinstance(failed[0][1], (media.LoginRequired, media.LoginFailed)):
             return YOUTUBE_ACCESS_EXIT
         ui.summary(results, failed, waiting, time.monotonic() - started)
         if waiting:

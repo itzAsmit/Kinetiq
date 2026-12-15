@@ -4,7 +4,7 @@ import datetime
 import hashlib
 from pathlib import Path
 
-from . import browsers, highlights, listen, media, produce
+from . import highlights, listen, media, produce
 from .common import CACHE, Problem, Stopwatch, check_cancelled, clock, human, parse_clock, probe, read_json, say, slug, tag, write_json
 from .paths import OUTPUT, video_folder
 
@@ -53,15 +53,13 @@ def clip_count_note(requested, picks, saved):
 def process(url, opts, cfg, job):
     local = isinstance(url, Path)
     job.begin("1/5  Check file" if local else "1/5  Check video download")
-    youtube = not local and media.is_youtube(url)
-    try:
-        with browsers.job_login(None if local else opts.cookies, youtube=youtube) as login:
-            return _process(url, opts, cfg, job, login)
-    except browsers.LoginError as exc:
-        raise (media.YouTubeAccess if youtube else Problem)(str(exc)) from None
+    if local:
+        return _process(url, opts, cfg, job, None)
+    with media.download_session(url, opts.cookies, login_retry=opts.login_retry) as fetch:
+        return _process(url, opts, cfg, job, fetch)
 
 
-def _process(url, opts, cfg, job, login):
+def _process(url, opts, cfg, job, fetch):
     watch = Stopwatch()
     local = isinstance(url, Path)
     with watch.lap("check video"):
@@ -72,11 +70,11 @@ def _process(url, opts, cfg, job, login):
             if not info["width"] or not info["has_audio"]:
                 raise Problem("Local clipping needs a video with an audio track for transcription.")
             meta = {"name": "Local video", "title": url.stem, "duration": info["duration"]}
-            args = []
         else:
-            args = media.ytdlp_args(url, login)
             work = work_dir(url)
-            meta = media.metadata(url, args, work, max_height=cfg["video_height"])
+            if media.is_youtube(url) and not opts.login_retry:
+                say("Checking YouTube without a login...", "step")
+            meta = fetch(media.metadata, work, max_height=cfg["video_height"])
             resolution = media.hd_target(meta, cfg["video_height"])
             if meta.get("video_sizes"):
                 say(f"Video download verified · {resolution}p", "good")
@@ -98,8 +96,8 @@ def _process(url, opts, cfg, job, login):
             total = meta["duration"]
             say("Reading audio and video directly from the local file.", "good")
         else:
-            audio = media.audio(url, args, work, live=live, progress=job.transfer,
-                                max_height=cfg["video_height"])
+            audio = fetch(media.audio, work, live=live, progress=job.transfer,
+                          max_height=cfg["video_height"])
             info = probe(audio)
             total = info["duration"] or float(meta.get("duration") or 0)
             # A direct link may only offer a combined audio/video file.
@@ -116,7 +114,7 @@ def _process(url, opts, cfg, job, login):
     with watch.lap("listen"):
         heard = listen.scan(audio, total, lo, hi, work, cfg, live=live, progress=job.update)
         spike_db = listen.spikes(heard["volume"])
-        chat = None if local else listen.chat_speed(url, args, work, meta, cfg)
+        chat = None if local else fetch(listen.chat_speed, work, meta, cfg)
 
     video = {"title": meta["title"], "name": meta["name"], "url": url.name if local else url,
              "topic": opts.topic or "this video", "focus": opts.focus}
@@ -133,7 +131,7 @@ def _process(url, opts, cfg, job, login):
     coverage = sum(p["end"] - p["start"] for p in picks) / total
     plan = media.DownloadPlan("sections" if live else cfg["download_mode"], total,
                               meta.get("video_bytes") or 0, coverage)
-    ctx = {"url": url, "args": args, "audio": audio, "work": work, "outdir": outdir,
+    ctx = {"url": url, "fetch": fetch, "audio": audio, "work": work, "outdir": outdir,
            "plan": plan, "downloads": set(),
            "language": cfg["language"], "fast": opts.fast, "cam": opts.cam_box,
            "detail": job.detail, "transfer": job.transfer, "live": live, "total": total,
