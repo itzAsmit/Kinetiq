@@ -772,6 +772,24 @@ class TerminalTests(unittest.TestCase):
         self.assertTrue(second["available"])
         fetch.assert_called_once()
 
+    def test_update_output_shows_versions_without_commit_hashes(self):
+        for available, local, remote, message in [
+            (False, "0.4.3", "0.4.3", "Kinetiq v0.4.3 is up to date."),
+            (False, None, None, "Kinetiq is up to date."),
+            (True, "0.4.3", "0.4.3", "A Kinetiq update is available."),
+            (True, "0.4.3", "0.5.0", "Update available: v0.5.0 (installed: v0.4.3)"),
+        ]:
+            info = dict(available=available, local_version=local, remote_version=remote,
+                        local_commit="a" * 40, remote_commit="b" * 40 if available else "a" * 40,
+                        install_kind="zip", repo_dir=None)
+            with self.subTest(message=message), patch.object(updater, "check", return_value=info), \
+                    patch.object(sys, "stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(updater.run_update(), 0)
+                lines = ["Checking GitHub for updates...", message]
+                if available:
+                    lines.append(f"Download the latest release from {updater.REPO_URL}")
+                self.assertEqual(out.getvalue().splitlines(), lines)
+
     def test_update_check_version_fallback_and_cli_parser(self):
         cache = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "update.json"
         local = {"version": "0.4.3", "commit": None, "install_kind": "zip", "repo_dir": None}

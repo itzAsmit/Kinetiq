@@ -207,21 +207,18 @@ def run_update():
         print("Could not reach GitHub. Check your internet connection and try again.", file=sys.stderr)
         return 1
     if not info["available"]:
-        ver = f"v{info['local_version']}" if info["local_version"] else ""
-        sha = f" ({info['local_commit'][:7]})" if info["local_commit"] else ""
-        print(f"Kinetiq {ver}{sha} is up to date.")
+        ver = f" v{info['local_version']}" if info["local_version"] else ""
+        print(f"Kinetiq{ver} is up to date.")
         return 0
     if info["remote_version"] and info["remote_version"] != info["local_version"]:
         print(f"Update available: v{info['remote_version']} (installed: v{info['local_version'] or '?'})")
     else:
-        local_sha = info["local_commit"][:7] if info["local_commit"] else "local"
-        remote_sha = info["remote_commit"][:7] if info["remote_commit"] else "latest"
-        print(f"Update available: {local_sha} -> {remote_sha}")
+        print("A Kinetiq update is available.")
 
     kind = info["install_kind"]
     repo_dir = info["repo_dir"]
     if kind == "git" and repo_dir:
-        res = subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only"])
+        res = subprocess.run(["git", "-C", repo_dir, "pull", "--quiet", "--ff-only"])
         if res.returncode == 0:
             CACHE_FILE.unlink(missing_ok=True)
             print("Updated! Restart Kinetiq if running.")
@@ -232,13 +229,13 @@ def run_update():
             print(f"Run this command to update:\n  {info['update_cmd']}")
             return 0
         if kind == "uv_git":
-            res = subprocess.run(["uv", "tool", "upgrade", "kinetiq-cli"])
+            res = subprocess.run(["uv", "tool", "upgrade", "--quiet", "kinetiq-cli"])
         elif repo_dir and (Path(repo_dir) / ".git").exists():
-            res = subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only"])
+            res = subprocess.run(["git", "-C", repo_dir, "pull", "--quiet", "--ff-only"])
             if res.returncode == 0:
-                res = subprocess.run(["uv", "tool", "install", "--force", repo_dir])
+                res = subprocess.run(["uv", "tool", "install", "--quiet", "--force", repo_dir])
         else:
-            res = subprocess.run(["uv", "tool", "install", "--force", GIT_URL])
+            res = subprocess.run(["uv", "tool", "install", "--quiet", "--force", GIT_URL])
         if res.returncode == 0:
             CACHE_FILE.unlink(missing_ok=True)
             print("Updated!")
