@@ -1,7 +1,9 @@
-"""Find local browser profiles without opening their cookie stores."""
+"""Discover profiles without opening them. Read a login only after explicit selection."""
 
 import os
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -113,3 +115,81 @@ def cookie_spec(value):
         raise ValueError(f"Choose a {name.capitalize()} profile, e.g. --cookies \"{name}:{paths[0].name}\".")
     reader = "chromium" if name == "helium" else name
     return f"{reader}:{paths[0]}"
+
+
+def cookie_file(value):
+    path = Path(value.strip().strip('"').strip("'")).expanduser()
+    if not path.is_file():
+        raise ValueError("Choose an existing Netscape cookies.txt file.")
+    return path.resolve()
+
+
+def _youtube_domain(domain):
+    domain = domain.lower().lstrip(".")
+    return domain in ("youtube.com", "youtu.be") or domain.endswith(".youtube.com")
+
+
+def _copy_file(source, dest, youtube):
+    # yt-dlp writes changes back to --cookies. Never pass the user's original.
+    with source.open(encoding="utf-8-sig") as src, dest.open("w", encoding="utf-8") as out:
+        if src.readline().strip() not in ("# Netscape HTTP Cookie File", "# HTTP Cookie File"):
+            raise ValueError("Expected a Netscape cookies.txt file.")
+        out.write("# Netscape HTTP Cookie File\n")
+        count = 0
+        for line in src:
+            row = line.removeprefix("#HttpOnly_").rstrip("\r\n")
+            if not row.strip() or row.startswith("#"):
+                continue
+            fields = row.split("\t")
+            if (len(fields) != 7 or fields[1] not in ("TRUE", "FALSE")
+                    or fields[3] not in ("TRUE", "FALSE") or (fields[4] and not fields[4].isdigit())):
+                raise ValueError("Invalid Netscape cookie entry.")
+            if not youtube or _youtube_domain(fields[0]):
+                out.write(line)
+                count += 1
+        if not count:
+            raise ValueError("No matching cookies in this file.")
+
+
+def _youtube_login(spec, dest):
+    from yt_dlp.cookies import YoutubeDLCookieJar, extract_cookies_from_browser
+
+    browser, _, profile = spec.partition(":")
+    cookies = extract_cookies_from_browser(browser, profile or None)
+    selected = YoutubeDLCookieJar()
+    for cookie in cookies:
+        if _youtube_domain(cookie.domain) and not cookie.is_expired():
+            selected.set_cookie(cookie)
+    if not len(selected):
+        raise ValueError("No YouTube cookies found in this profile.")
+    selected.save(dest)
+
+
+class LoginError(Exception):
+    """Safe to display without revealing the cookie contents."""
+
+
+@contextmanager
+def job_login(login, *, youtube):
+    """Isolate writable cookies between workers and remove them on exit or Ctrl+C."""
+    if not login or (not youtube and not isinstance(login, Path)):
+        yield login
+        return
+    with tempfile.TemporaryDirectory(prefix="kinetiq-login-") as tmp:
+        dest = Path(tmp) / "cookies.txt"
+        dest.touch(mode=0o600)
+        try:
+            if isinstance(login, Path):
+                _copy_file(login, dest, youtube)
+            else:
+                _youtube_login(login, dest)
+        except Exception as exc:
+            if isinstance(login, Path):
+                raise LoginError("Could not read matching cookies. Choose a valid Netscape "
+                                 "cookies.txt file for this site.") from None
+            if isinstance(exc, PermissionError) or "could not copy" in str(exc).lower():
+                raise LoginError("Browser cookies may be locked. Fully exit the browser, "
+                                 "then retry or use a cookies.txt file.") from None
+            raise LoginError("Could not load YouTube cookies. Try a signed-in profile, "
+                             "a cookies.txt file or a local video.") from None
+        yield dest

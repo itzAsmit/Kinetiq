@@ -9,6 +9,7 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
+from . import browsers
 from .common import DATA, Problem, run, say
 from .media import ytdlp_args
 
@@ -68,6 +69,11 @@ def watchlist_entries(topic):
 
 
 def _newest(platform, handle, words, max_age_h, cookies):
+    with browsers.job_login(cookies, youtube=platform == "youtube") as login:
+        return _newest_video(platform, handle, words, max_age_h, login)
+
+
+def _newest_video(platform, handle, words, max_age_h, cookies):
     if platform == "twitch":
         page = f"https://www.twitch.tv/{handle}/videos?filter=archives&sort=time"
     elif platform == "youtube":
@@ -101,7 +107,8 @@ def find(topic, words, cfg, count=5, search=None, cookies=None):
     """Biggest first, at most one per creator, titles must match the topic words."""
     query = search or " ".join(x for x in (topic, cfg["search_suffix"]) if x)
     say(f'searching YouTube for "{query}" ({cfg["search_when"]})...', "step")
-    found = youtube(query, cfg["search_when"], cookies=cookies)
+    with browsers.job_login(cookies, youtube=True) as login:
+        found = youtube(query, cfg["search_when"], cookies=login)
     people = watchlist_entries(topic)
     if people:
         say(f"checking {len(people)} creator(s) on your watchlist...", "step")

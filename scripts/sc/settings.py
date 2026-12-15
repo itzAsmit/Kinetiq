@@ -54,7 +54,8 @@ DEFAULTS = {
     "cap_y": 0.70,                   # vertical position of the caption line (0 top, 1 bottom)
 
     # output
-    "video_height": None,            # best available HD source, or an explicit height ceiling
+    "video_height": 1080,            # prefer 1080p, then 720p
+    "download_mode": "auto",         # auto | sections | full
     "crf": 21,
     "x264_preset": "fast",
     "loudness": -14,                 # LUFS; None to leave the audio as it is
@@ -78,7 +79,11 @@ def load(cli=None):
             cfg[key] = value
     height = cfg["video_height"]
     if height is not None and (type(height) is not int or height < 720):
-        raise Problem("video_height must be null for best quality or an integer of at least 720.")
+        raise Problem("video_height must be 1080 or 720.")
+    # Keep old settings files usable without ever opting back in to 4K.
+    cfg["video_height"] = 1080 if height is None or height >= 1080 else 720
+    if cfg["download_mode"] not in ("auto", "sections", "full"):
+        raise Problem("download_mode must be auto, sections or full.")
     score = cfg["min_score"]
     if score != "auto" and (type(score) not in (int, float) or not 0 <= score <= 100):
         raise Problem('min_score must be "auto" or a number between 0 and 100.')

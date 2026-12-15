@@ -18,6 +18,7 @@ class Meter:
     def __init__(self, duration=None):
         self.duration = duration
         self.size = self.total = self.seconds = 0
+        self.resumed = 0
         self.started = self.changed = time.monotonic()
         self.errors = deque(maxlen=6)
 
@@ -27,7 +28,9 @@ class Meter:
         if line.startswith("FN "):
             fields = line.split()[1:]
             if fields and fields[0].isdigit():
-                self.size = max(self.size, int(fields[0]))
+                size = int(fields[0])
+                self.size = max(self.size, size)
+                self.resumed = min(self.resumed, size)
                 self.total = next((int(n) for n in fields[1:] if n.isdigit()), self.total)
         elif line.startswith("out_time_us=") and line[12:].isdigit():
             self.seconds = max(self.seconds, int(line[12:]) / 1e6)
@@ -48,17 +51,20 @@ class Meter:
         elapsed = max(1.0, now - self.started)
         if self.size:
             mb = self.size / 1e6
-            label += f" · {mb:.1f} MB · {mb / elapsed:.2f} MB/s"
+            rate = (self.size - self.resumed) / 1e6 / elapsed
+            label += f" · {mb:.1f} MB · {rate:.2f} MB/s"
         if now - self.changed >= 3 or not (self.size or self.seconds):
             label += f" · waiting {int(now - self.changed)}/{IDLE_SECONDS}s"
         return label, min(0.99, fraction) if fraction is not None else None
 
-    def check_files(self, folder):
+    def check_files(self, folder, existing=None):
         # Some live/fragment downloaders buffer progress lines despite --newline.
         for path in folder.glob("source.*"):
             try:
                 size = path.stat().st_size
             except FileNotFoundError:  # yt-dlp just renamed its .part file
+                continue
+            if existing and size == existing.get(path):
                 continue
             if size > self.size:
                 self.size = size
@@ -85,10 +91,14 @@ def _stop(proc):
     proc.wait(timeout=10)
 
 
-def download(cmd, folder: Path, label, progress, *, duration=None, timeout=180, limit=None):
-    """Run inside a private attempt directory. Do not count diagnostic output as progress."""
+def download(cmd, folder: Path, label, progress, *, duration=None, limit=None, partial_dir=None):
+    """Stop stalled downloads. A growing file can take as long as it needs."""
     check_cancelled()
     meter = Meter(duration)
+    partial_dir = partial_dir or folder
+    existing = {p: p.stat().st_size for p in partial_dir.glob("source.*.part")}
+    if len(existing) == 1:
+        meter.resumed = next(iter(existing.values()))
     log = folder / "transfer.log"
     with log.open("wb") as output, log.open("rb") as reader:
         try:
@@ -106,7 +116,7 @@ def download(cmd, folder: Path, label, progress, *, duration=None, timeout=180, 
                     lines.append(pending)
                 for line in lines:
                     meter.feed(line.decode("utf-8", "replace").strip())
-                meter.check_files(folder)
+                meter.check_files(partial_dir, existing)
                 now = time.monotonic()
                 if limit and meter.size > limit:
                     raise Problem("Fallback exceeded the download size limit.")
@@ -116,8 +126,6 @@ def download(cmd, folder: Path, label, progress, *, duration=None, timeout=180, 
                     return
                 if now - meter.changed >= IDLE_SECONDS:
                     raise Problem(f"No download progress for {IDLE_SECONDS}s")
-                if now - meter.started >= timeout:
-                    raise Problem(f"Download exceeded {timeout}s")
                 if progress:
                     progress(*meter.status(label, now))
                 time.sleep(0.4)

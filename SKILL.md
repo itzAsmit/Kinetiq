@@ -34,7 +34,7 @@ Clips are saved in `~/Downloads/Kinetiq Outputs/<video title>/`. Repeated titles
    - On YouTube replays, the chat replay shows how fast chat was moving.
 3. **Pick.** The transcript is split into 10-minute parts and each part is marked with `<<VOLUME +N dB>>` and `<<CHAT Nx>>`. An AI reads every part and returns the strongest moments: `reaction`, `skill`, `funny`, `reveal`, `take`, `tip` and `story`. Each comes with a title bar, a caption, hashtags and a 1-100 score. The cut points are snapped to clean word boundaries, and the best N per stream are kept.
 4. **Make each clip.**
-   - Kinetiq fetches the best available HD resolution (720p minimum) and keeps it through retries. A final fallback can fetch one direct HD file up to 200 MiB for all clips from a recording.
+   - Kinetiq downloads 1080p, falling back to 720p only when 1080p is unavailable. Auto mode chooses sections or one reusable video (up to 2 GiB) for the selected clips. Live streams use sections.
    - It's synced to the stream audio by matching the sound.
    - Captions are re-transcribed with Whisper `base` and shown word by word.
    - The frame becomes 9:16, with the look chosen automatically:
@@ -99,6 +99,8 @@ kinetiq clip URL --topic "GTA 6" --new-only                  # live stream: only
 | `--section A-B` | only that part, `h:mm:ss-h:mm:ss` |
 | `--new-only` | continue from where the last run on this stream ended |
 | `--cookies chrome` | use the browser login: age-restricted YouTube, Kick, sub-only Twitch VODs |
+| `--cookies-file PATH` | use a private temporary copy of a user-supplied Netscape cookies.txt file instead of a browser profile |
+| `--download-mode auto/full/sections` | automatic choice, one resumable video without the automatic size cap, or only the clip sections |
 | `--layout stack/crop/blur` | force one look (default auto) |
 | `--cam x,y,w,h` | facecam box as fractions of the frame, if auto framing gets it wrong |
 | `--min / --max` | clip length limits in seconds (default 15-59) |
@@ -108,7 +110,7 @@ kinetiq clip URL --topic "GTA 6" --new-only                  # live stream: only
 | `--repick` | pick moments again; keeps the downloads |
 | `--keep-audio` | keep the stream audio afterwards (it's deleted by default) |
 
-Re-running the same command resumes. Finished steps are cached in `~/Kinetiq/.cache/`.
+Re-running the same command with the exact URL resumes. Finished steps are cached in `~/Kinetiq/.cache/`. Active downloads continue while they make progress. Audio and full video downloads can resume when the server supports it. An interrupted FFmpeg section restarts.
 
 **Language.** By default, the language is detected separately for each 10-minute block and
 each clip, so streamers who switch languages are handled.
@@ -145,7 +147,7 @@ Settings live in `~/Kinetiq/settings.json`, using any key from `scripts/sc/setti
 
 ## 6. Problems
 
-- **YouTube verification / Kick 403 / sub-only VOD** → use a local file or offer a browser login for this job only with the user's permission. A bot check is distinct from age verification. Wait before retrying HTTP 429.
+- **YouTube verification / Kick 403 / sub-only VOD** → start anonymously. If needed, use a local file or offer a browser profile or cookies.txt file for this job only with the user's permission. For YouTube, the profile is read once per video. Never request raw cookies in chat. A bot check is distinct from age verification. Wait before retrying HTTP 429.
 - **"weak sound match"** on a clip → it may be ~1 s off. Check that clip, or `--repick`.
 - **The picker CLI fails inside another agent's sandbox** (common in Codex) → `--brain agent`.
 - **Low scores** → the strongest valid pick always stays. By default, extra clips must score at least 10 and at least 75% of that video's best score. If there are no usable picks, review the unranked clip selected by speech density.

@@ -104,7 +104,8 @@ def make(index, pick, ctx, cfg, memory):
         part, direct = media.video_slice(
             ctx["url"], ctx["args"], first, last, clips_dir / f"slice_{first:.2f}_{last:.2f}.mp4",
             cfg["video_height"], progress=ctx["transfer"], live=ctx["live"],
-            cached_audio=ctx["audio"].is_file(), resolution=ctx["resolution"])
+            cached_audio=ctx["audio"].is_file(), resolution=ctx["resolution"], plan=ctx["plan"])
+        ctx["downloads"].add(part)
         if direct:
             ctx["direct"] = part
     info = probe(part)
@@ -186,8 +187,6 @@ def make(index, pick, ctx, cfg, memory):
         check_image(dest, length, checks / f"{name}.jpg")
     except Problem:
         pass
-    if not local and "direct" not in ctx:
-        part.unlink(missing_ok=True)
     say(f"  saved {dest.name} ({look})", "good")
     return {"file": dest.name, "type": pick.get("type"), "title": title,
             "caption": pick.get("caption"), "hashtags": pick.get("hashtags", []),

@@ -137,8 +137,8 @@ def choose_browser():
         console.print("  No supported browser profiles found. Sign in to YouTube in a browser "
                       "and retry, or use a local video.", style=GOLD)
         return None
-    console.print("  Choose the profile that can play this video. yt-dlp reads its cookies "
-                  "for this job only. Kinetiq does not save your selection.", style=GOLD)
+    console.print("  Choose a profile that can play this video. Kinetiq reads it once and "
+                  "keeps a temporary copy of YouTube cookies until this job ends.", style=GOLD)
     if sys.platform == "win32":
         console.print("  Exit the browser first if it locks its cookies while running.", style=MUTED)
     selected = choose("Browser profiles", options + [("q", "Cancel", "")], default=len(options))

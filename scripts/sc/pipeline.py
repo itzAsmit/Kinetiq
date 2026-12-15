@@ -4,7 +4,7 @@ import datetime
 import hashlib
 from pathlib import Path
 
-from . import highlights, listen, media, produce
+from . import browsers, highlights, listen, media, produce
 from .common import CACHE, Problem, Stopwatch, check_cancelled, clock, human, parse_clock, probe, read_json, say, slug, tag, write_json
 from .paths import OUTPUT, video_folder
 
@@ -51,9 +51,19 @@ def clip_count_note(requested, picks, saved):
 
 
 def process(url, opts, cfg, job):
-    watch = Stopwatch()
     local = isinstance(url, Path)
     job.begin("1/5  Check file" if local else "1/5  Check video download")
+    youtube = not local and media.is_youtube(url)
+    try:
+        with browsers.job_login(None if local else opts.cookies, youtube=youtube) as login:
+            return _process(url, opts, cfg, job, login)
+    except browsers.LoginError as exc:
+        raise (media.YouTubeAccess if youtube else Problem)(str(exc)) from None
+
+
+def _process(url, opts, cfg, job, login):
+    watch = Stopwatch()
+    local = isinstance(url, Path)
     with watch.lap("check video"):
         if local:
             stat = url.stat()
@@ -64,12 +74,12 @@ def process(url, opts, cfg, job):
             meta = {"name": "Local video", "title": url.stem, "duration": info["duration"]}
             args = []
         else:
-            args = media.ytdlp_args(url, opts.cookies)
+            args = media.ytdlp_args(url, login)
             work = work_dir(url)
             meta = media.metadata(url, args, work, max_height=cfg["video_height"])
             resolution = media.hd_target(meta, cfg["video_height"])
             if meta.get("video_sizes"):
-                say(f"Video download verified · {resolution}p · same resolution on retries", "good")
+                say(f"Video download verified · {resolution}p", "good")
             else:
                 say("Video download verified · resolution will be checked at render", "good")
     tag(meta["name"][:18])
@@ -77,16 +87,27 @@ def process(url, opts, cfg, job):
     live = meta.get("live_status") == "is_live"
     if live:
         say("this stream is live: clipping what has been streamed so far", "warn")
+        if cfg["download_mode"] == "full":
+            say("Live streams use section downloads.", "warn")
 
     job.begin("2/5  Audio")
+    combined = False
     with watch.lap("read audio" if local else "download audio"):
         if local:
             audio = url
             total = meta["duration"]
             say("Reading audio and video directly from the local file.", "good")
         else:
-            audio = media.audio(url, args, work, live=live, progress=job.transfer)
-            total = probe(audio)["duration"] or float(meta.get("duration") or 0)
+            audio = media.audio(url, args, work, live=live, progress=job.transfer,
+                                max_height=cfg["video_height"])
+            info = probe(audio)
+            total = info["duration"] or float(meta.get("duration") or 0)
+            # A direct link may only offer a combined audio/video file.
+            if not live and info.get("width") and info.get("has_audio"):
+                if resolution is None:
+                    resolution = media.hd_target({"video_sizes": [(info["width"], info["height"])]},
+                                                 cfg["video_height"])
+                combined = min(info["width"], info["height"]) == resolution
     lo, hi = section_bounds(opts, total, work)
     say(f"{meta['title'][:70]}  ({human(total)}"
         + (f", clipping {clock(lo)}-{clock(hi)})" if (lo, hi) != (0.0, total) else ")"), "good")
@@ -109,10 +130,17 @@ def process(url, opts, cfg, job):
 
     outdir = video_folder(OUTPUT, meta["title"])
     memory = read_json(work / "cam.json", {}) or {}
+    coverage = sum(p["end"] - p["start"] for p in picks) / total
+    plan = media.DownloadPlan("sections" if live else cfg["download_mode"], total,
+                              meta.get("video_bytes") or 0, coverage)
     ctx = {"url": url, "args": args, "audio": audio, "work": work, "outdir": outdir,
+           "plan": plan, "downloads": set(),
            "language": cfg["language"], "fast": opts.fast, "cam": opts.cam_box,
            "detail": job.detail, "transfer": job.transfer, "live": live, "total": total,
            "languages": heard.get("languages", {}), "resolution": None if local else resolution}
+    if combined:
+        say("The audio download includes the video. Reusing it for all clips.", "good")
+        ctx["direct"] = audio
     made = []
     job.begin("5/5  Render")
     job.update(0, len(picks))
@@ -129,11 +157,11 @@ def process(url, opts, cfg, job):
             except Exception as exc:  # noqa: BLE001 - one bad clip must not stop the rest
                 check_cancelled()
                 say(f"clip {i} failed: {exc}", "bad")
+                if plan.mode == "full" and plan.tried_full and "direct" not in ctx:
+                    break
             finally:
                 job.end_transfer()
             job.update(i, len(picks))
-    if "direct" in ctx:
-        ctx["direct"].unlink(missing_ok=True)
     write_json(work / "cam.json", memory)
     if not made:
         raise Problem("All renders failed. Check the clip errors above and retry with the same link.")
@@ -145,8 +173,11 @@ def process(url, opts, cfg, job):
         summary += "\n\n" + note
     posting_sheet(outdir, video, made, summary, lo, hi)
     write_json(work / "progress.json", {"done_until": hi, "at": datetime.datetime.now().isoformat()})
-    if not local and not opts.keep_audio and not live and len(made) == len(picks):
-        audio.unlink(missing_ok=True)
+    if len(made) == len(picks):
+        for path in ctx["downloads"]:
+            path.unlink(missing_ok=True)
+        if not local and not opts.keep_audio and not live:
+            audio.unlink(missing_ok=True)
     return {"name": meta["name"], "title": meta["title"], "outdir": outdir, "clips": made,
             "summary": summary, "clip_note": note, "times": watch.parts, "elapsed": watch.total(),
             "covered": hi - lo, "missed": len(picks) - len(made)}

@@ -278,18 +278,23 @@ class TerminalTests(unittest.TestCase):
         self.assertIn("--download-sections", attempts[0])
         for cmd in attempts:
             fmt = cmd[cmd.index("-f") + 1]
-            self.assertTrue(all("[height>=?1080]" in part for part in fmt.split("/")))
+            self.assertTrue(all("[height=1080]" in part or "[width=1080]" in part for part in fmt.split("/")))
             self.assertIn("res,fps,br", cmd)
         self.assertNotIn("--download-sections", attempts[2])
         self.assertIn("--max-filesize", attempts[2])
         self.assertTrue(all("--cookies-from-browser" not in cmd for cmd in attempts))
 
-    def test_selects_best_resolution_and_rejects_sd(self):
+    def test_selects_only_1080_then_720_and_rejects_sd(self):
         meta = {"video_sizes": [[640, 360], [1280, 720], [1920, 1080], [3840, 2160]]}
-        self.assertEqual(media.hd_target(meta, settings.DEFAULTS["video_height"]), 2160)
+        self.assertEqual(media.hd_target(meta, settings.DEFAULTS["video_height"]), 1080)
         self.assertEqual(media.hd_target(meta, 1080), 1080)
+        self.assertEqual(media.hd_target(meta, 2160), 1080)
+        self.assertEqual(media.hd_target(meta, 720), 720)
+        self.assertEqual(media.hd_target({"video_sizes": [[1600, 900], [1280, 720]]}, None), 720)
         self.assertEqual(media.hd_target({"video_sizes": [[1080, 1920]]}, None), 1080)
-        self.assertEqual(media.hd_target({}, None), 720)
+        self.assertIsNone(media.hd_target({}, None))
+        with self.assertRaisesRegex(Problem, "1080p or 720p"):
+            media.hd_target({"video_sizes": [[3840, 2160], [1600, 900]]}, None)
         with self.assertRaisesRegex(Problem, "Only 360p"):
             media.hd_target({"video_sizes": [[640, 360]]}, None)
 
@@ -299,15 +304,15 @@ class TerminalTests(unittest.TestCase):
         dest.write_bytes(b"old")
         def fetch(cmd, folder, *args, **kwargs):
             (folder / "source.mp4").write_bytes(b"low")
-        for height, target in [(360, 720), (720, 1080)]:
-            info = dict(width=1280, height=height, has_audio=True, duration=90)
+        for height, target in [(360, 720), (720, 1080), (2160, 1080), (900, 720)]:
+            info = dict(width=3840, height=height, has_audio=True, duration=90)
             with patch.object(media, "probe", return_value=info), patch.object(
                     transfer, "download", side_effect=fetch) as download:
-                with self.assertRaisesRegex(Problem, "below the requested"):
+                with self.assertRaisesRegex(Problem, "Expected"):
                     media.video_slice("https://example.org/test", [], 10, 30, dest, resolution=target)
                 self.assertEqual(download.call_count, 3)
             self.assertEqual(dest.read_bytes(), b"old")
-            self.assertFalse((root / "direct.mp4").exists())
+            self.assertFalse(list(root.glob("direct*.mp4")))
 
     def test_access_errors_and_live_sources_skip_direct(self):
         root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
@@ -510,6 +515,13 @@ class TerminalTests(unittest.TestCase):
                 kinetiq.subprocess, "call", side_effect=[4, 0]) as run:
             kinetiq.run_interactive(args)
             self.assertEqual(run.call_args.args[0][2:], ["clip", str(Path(__file__).resolve()), *args[2:]])
+        with patch.object(ui, "choose", side_effect=["4", "r", "1"]), patch.object(
+                kinetiq, "prompt", return_value=f'"{Path(__file__).resolve()}"'), patch.object(
+                kinetiq.subprocess, "call", side_effect=[4, 4, 4, 0]) as run:
+            kinetiq.run_interactive(args)
+            for call in run.call_args_list[1:3]:
+                self.assertEqual(call.args[0][2:], args + ["--cookies-file", str(Path(__file__).resolve())])
+            self.assertEqual(run.call_args.args[0][2:], args)
 
     def test_youtube_access_exit(self):
         self.fixture()
@@ -549,13 +561,16 @@ class TerminalTests(unittest.TestCase):
         verified = json.dumps(dict(title="Demo", channel="Creator", width=1920, height=1080,
                                    formats=[dict(width=3840, height=2160, url="secret")]))
         events = []
+        login = self.stack.enter_context(patch.object(browsers, "_youtube_login"))
 
         def check(cmd, **kwargs):
             events.append("check")
             self.assertIn("--check-formats", cmd)
             self.assertIn("--simulate", cmd)
-            self.assertEqual(cmd[cmd.index("-f") + 1], "bv*[height>=?720][width>=?720][height<=?1080]")
-            self.assertEqual(cmd[cmd.index("--cookies-from-browser") + 1], "firefox")
+            fmt = cmd[cmd.index("-f") + 1]
+            self.assertLess(fmt.index("[height=1080]"), fmt.index("[height=720]"))
+            self.assertNotIn("--cookies-from-browser", cmd)
+            self.assertEqual(Path(cmd[cmd.index("--cookies") + 1]), login.call_args.args[1])
             return verified
 
         def scan(audio, *args, **kwargs):
@@ -566,7 +581,9 @@ class TerminalTests(unittest.TestCase):
         def render(i, pick, ctx, cfg, memory):
             events.append("render")
             self.assertEqual(ctx["resolution"], 1080)
-            self.assertIn("--cookies-from-browser", ctx["args"])
+            path = Path(ctx["args"][ctx["args"].index("--cookies") + 1])
+            self.assertEqual(path, login.call_args.args[1])
+            self.assertTrue(path.is_file())
             return dict(pick, file="clip.mp4", look="crop", seconds=22)
 
         pick = dict(start=12, end=34, title="Demo", type="reaction", score=90)
@@ -576,9 +593,29 @@ class TerminalTests(unittest.TestCase):
                 patch.object(highlights, "pick", return_value=[pick]), patch.object(produce, "make", side_effect=render):
             self.assertEqual(cli.main(["clip", link, "--cookies", "firefox"]), 0, self.output.getvalue())
         self.assertEqual(events, ["check", "scan", "render"])
+        login.assert_called_once()
+        self.assertEqual(login.call_args.args[0], "firefox")
+        self.assertFalse(login.call_args.args[1].exists())
         fetch.assert_not_called()
         self.assertIn("reusing downloaded audio", self.output.getvalue())
         self.assertFalse((work / "meta.json").exists())
+
+    def test_reuses_combined_download_for_all_clips(self):
+        self.fixture()
+        audio = pipeline.work_dir("demo") / "audio.webm"
+        info = dict(width=1920, height=1080, duration=120, has_audio=True)
+        answer = json.dumps([dict(start=4, end=26, score=80), dict(start=54, end=76, score=95)])
+
+        def render(i, pick, ctx, cfg, memory):
+            self.assertEqual(ctx["direct"], audio)
+            self.assertTrue(audio.is_file())
+            return dict(pick, file=f"{i}.mp4", look="crop", seconds=22)
+
+        with patch.object(pipeline, "probe", return_value=info), patch.object(
+                brains, "ask", return_value=answer), patch.object(produce, "make", side_effect=render) as make:
+            self.assertEqual(cli.main(["clip", "demo"]), 0, self.output.getvalue())
+            self.assertEqual(make.call_count, 2)
+        self.assertFalse(audio.exists())
 
     def test_local_file_is_not_downloaded_or_deleted(self):
         root = self.fixture()

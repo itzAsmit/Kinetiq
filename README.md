@@ -4,7 +4,7 @@
 
 Local-first · Open-source · macOS and Windows
 
-Give Kinetiq a topic, a video link, or a local file. It listens locally, finds the best moments with your AI CLI, downloads only the clip windows in the best available HD quality, and renders 9:16 Shorts/Reels/TikToks with captions and `POSTING.md`.
+Give Kinetiq a topic, a video link, or a local file. It listens locally, finds the best moments with your AI CLI, and renders 9:16 Shorts/Reels/TikToks with captions and `POSTING.md`. Downloads use 1080p, falling back to 720p when 1080p is unavailable.
 
 ![Kinetiq CLI main menu](assets/home_page.png)
 
@@ -55,11 +55,11 @@ uv tool uninstall kinetiq-cli
 ## How it works
 
 1. **Find streams (optional)** — `find` and `clip --find` search YouTube and check `~/Kinetiq/watchlist.txt` (`twitch:<login>`, `youtube:@handle`, `kick:<name>`) without API keys.
-2. **Check video download (`1/5`)** — Tests a small sample of the best available HD video before downloading audio or transcribing. The check runs again on every retry, even with cached audio. If YouTube requires verification, the interactive menu offers a browser login at this step. Local files are checked in place.
+2. **Check video download (`1/5`)** — Tests a sample at 1080p first, then 720p if needed. These are the only accepted download resolutions, measured on the shorter side. The check runs on every retry, even with cached audio. Local files are read in place at their original resolution.
 3. **Download audio (`2/5 Audio`)** — Downloads only the audio track once and caches it for re-runs.
 4. **Transcribe (`3/5 Transcribe`)** — Runs Whisper `tiny` locally in 10-minute cached blocks and marks loudness spikes and YouTube chat-replay spikes.
 5. **Pick moments (`4/5 Rank`)** — Your AI CLI (or `--brain agent`) picks the strongest moments, snaps cuts to clean word boundaries (`15–59s`), and keeps the best clips (`min_score: "auto"` keeps the top pick and filters extras to 75%+ of the top score).
-6. **Render HD clips (`5/5 Render`)** — Fetches each clip window at the locked HD resolution (verified with `ffprobe`), syncs audio, adds word-by-word captions (Romanized Hinglish for Hindi by default), frames 9:16 (`stack`, `crop`, or `blur`), adds a title bar, levels audio to `-14 LUFS`, and encodes MP4s (auto GPU with CPU fallback).
+6. **Render HD clips (`5/5 Render`)** — Fetches selected sections or reuses one video for all clips, verifies the resolution with `ffprobe`, syncs audio, adds word-by-word captions (Romanized Hinglish for Hindi by default), frames 9:16 (`stack`, `crop`, or `blur`), adds a title bar, levels audio to `-14 LUFS`, and encodes MP4s (auto GPU with CPU fallback).
 
 ![Finding streams in Kinetiq](assets/find_stream.png)
 
@@ -97,25 +97,40 @@ kinetiq clip "URL_OR_FILE" --topic "GTA 6" --clips 3
 kinetiq clip --find --topic "Fortnite" --count 5
 ```
 
-- **`find` flags**: `--topic`, `--keywords`, `--count` (default `8`), `--when hour|today|week|month`, `--search`, `--cookies`
-- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--cookies`
+- **`find` flags**: `--topic`, `--keywords`, `--count` (default `8`), `--when hour|today|week|month`, `--search`, `--cookies`, `--cookies-file`
+- **`clip` flags**: `--topic`, `--keywords`, `--focus`, `--clips` (default `3`), `--find`, `--count` (default `5`), `--when`, `--search`, `--brain auto|agy|claude|codex|opencode|agent`, `--model`, `--section A-B`, `--new-only`, `--layout auto|stack|crop|blur`, `--cam x,y,w,h`, `--min`, `--max`, `--language`, `--parallel` (default `2`), `--fast` / `--cpu`, `--repick`, `--keep-audio`, `--download-mode`, `--cookies`, `--cookies-file`
 
-### Use a browser login
+### Download options
 
-If YouTube requests verification, select **Use browser login** and choose the profile that can play the video. Kinetiq lists detected browser profiles. Finding a profile does not confirm that you're signed in. You can also run `kinetiq doctor` to see the detected browsers.
+| Mode | Behavior |
+|---|---|
+| `auto` (default) | Usually fetches selected sections. Prefers one file for small recordings (up to 200 MiB), a resumable partial, or clips covering at least a third of a recording. If both section attempts fail, it can try one file for all clips. Automatic full video downloads are capped at 2 GiB. |
+| `full` | Downloads one video for all clips without the 2 GiB cap. Useful when remote seeking fails. Check free space for long recordings. |
+| `sections` | Fetches the selected sections and skips the full video fallback. Live video always uses this mode. |
 
-On Windows, **exit chrome completely** after signing in so yt-dlp can read its cookies. If the browser was open when you tried, close it and press **R** to retry with the same profile.
+```sh
+kinetiq clip "URL" --topic "GTA 6" --download-mode full
+```
+
+Kinetiq lets active transfers finish and stops a transfer after 45 seconds without progress. Rerun with the **same URL**, including its query string, to reuse cached work. Audio and full video transfers resume when the format and server support it. Interrupted FFmpeg sections restart individually. Completed sections remain available until all selected clips render successfully.
+
+### Optional YouTube login
+
+Kinetiq starts without a login unless you select one. It ignores external yt-dlp configuration files. If YouTube requests verification, complete any checks in your browser. The retry menu lets you try again anonymously, select **Use browser login**, choose **Use cookies.txt**, or switch to a local file.
+
+On Windows, fully exit the selected browser if it locks its cookies. Press **R** to retry with the same profile. Kinetiq reads the profile once for a YouTube video. After the download check succeeds you can reopen the browser.
 
 ```sh
 kinetiq clip "URL" --cookies chrome
 kinetiq clip "URL" --cookies "chrome:Profile 1"
+kinetiq clip "URL" --cookies-file "C:\Private\cookies.txt"
 ```
 
-Use the second form to select a specific profile folder when you have several. Kinetiq passes the selected profile to yt-dlp for this job only. It does not save the login or your selection.
+Choose either a browser profile or a Netscape-format file. For YouTube, Kinetiq copies only YouTube cookies to a private temporary file. It removes the copy on completion, error or Ctrl+C and leaves your original file unchanged. Keep cookies private and out of your project folder. A login cannot guarantee that YouTube will allow a download.
 
 ## Settings & folders
 
-- `~/Kinetiq/settings.json` — override any key from [scripts/sc/settings.py](scripts/sc/settings.py), e.g. `"video_height": null` (best HD, default) or `1080`, `"caption_model": "small"`, `"hinglish": false`, `"crf": 18`, `"clips": 4`.
+- `~/Kinetiq/settings.json` — override any key from [scripts/sc/settings.py](scripts/sc/settings.py), e.g. `"download_mode": "auto"`, `"caption_model": "small"`, `"hinglish": false`, `"crf": 18`, `"clips": 4`. The default `"video_height": 1080` also applies to older settings of `null` or higher limits. A 720 ceiling selects only 720p.
 - `~/Kinetiq/watchlist.txt` — creators to watch during `find`.
 - `~/Kinetiq/.cache/` — cached audio, transcripts, and AI picks (re-running the same URL resumes after the download check).
 - `KINETIQ_HOME` — overrides both the data and output folders. (Upgrading from FrameNexus or ClipKit reuses existing folders automatically.)
@@ -129,7 +144,6 @@ Download `kinetiq.zip` (don't unzip it) and paste this into Antigravity CLI, Cla
 ## Good to know
 
 - Watch every clip before posting and only clip creators who allow it.
-- If YouTube asks for verification, interactive mode lets you retry, use `--cookies` for that job only, or switch to a local file.
 
 ## Author
 

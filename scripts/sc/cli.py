@@ -20,12 +20,22 @@ def _browser(value):
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
+def _cookie_file(value):
+    try:
+        return browsers.cookie_file(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _common(p):
     p.add_argument("--topic", help='what the clips are about, e.g. "GTA 6", "Valorant", "chess"')
     p.add_argument("--keywords", help="comma-separated words a title must contain (default: the topic)")
-    p.add_argument("--cookies", type=_browser, metavar="BROWSER[:PROFILE]",
-                   help='use a browser login for this job, e.g. helium or "helium:Profile 1". '
-                        'Supported browsers: ' + ", ".join(browsers.SUPPORTED))
+    login = p.add_mutually_exclusive_group()
+    login.add_argument("--cookies", type=_browser, metavar="BROWSER[:PROFILE]",
+                       help='use a browser login for this job, e.g. helium or "helium:Profile 1". '
+                            'Supported browsers: ' + ", ".join(browsers.SUPPORTED))
+    login.add_argument("--cookies-file", "--cookie-file", dest="cookies", type=_cookie_file,
+                       metavar="PATH", help="use a private temporary copy of a Netscape cookies.txt file")
 
 
 def parser():
@@ -67,6 +77,8 @@ def parser():
     encoder.add_argument("--cpu", dest="fast", action="store_false", help="force CPU video encoding")
     c.add_argument("--repick", action="store_true", help="pick moments again (keeps downloads)")
     c.add_argument("--keep-audio", action="store_true", help="keep the stream audio afterwards")
+    c.add_argument("--download-mode", choices=["auto", "sections", "full"],
+                   help="download selected sections or one resumable video for all clips (default: auto)")
 
     sub.add_parser("doctor", help="check the install without making changes")
     sub.add_parser("update", help="check for updates and update Kinetiq")
@@ -150,7 +162,8 @@ def main(argv):
         cfg = settings.load({
             "search_when": getattr(opts, "when", None), "clips": getattr(opts, "clips", None),
             "layout": getattr(opts, "layout", None), "min_len": getattr(opts, "min_len", None),
-            "max_len": getattr(opts, "max_len", None), "language": getattr(opts, "language", None)})
+            "max_len": getattr(opts, "max_len", None), "language": getattr(opts, "language", None),
+            "download_mode": getattr(opts, "download_mode", None)})
         words = keywords_for(opts.topic, opts.keywords)
 
         if opts.command == "find" or opts.find:
@@ -249,7 +262,7 @@ def main(argv):
         if failed and not results:
             return 1
         return 0
-    except Problem as exc:
+    except (Problem, browsers.LoginError) as exc:
         say(str(exc), "bad")
         return 1
     except KeyboardInterrupt:

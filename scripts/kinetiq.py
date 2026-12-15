@@ -73,10 +73,14 @@ def run_interactive(args):
             ("1", "Retry without login", "After verification"),
             ("2", "Use browser login", "This video only"),
             ("3", "Use a local video", "Keep clip settings"),
+            ("4", "Use cookies.txt", "Private temporary copy"),
         ]
         if login:
-            browser = login[1].partition(":")[0].capitalize()
-            options.append(("r", f"Retry with {browser}", "Same profile"))
+            if login[0] == "--cookies-file":
+                options.append(("r", "Retry with cookies.txt", "Same file"))
+            else:
+                browser = login[1].partition(":")[0].capitalize()
+                options.append(("r", f"Retry with {browser}", "Same profile"))
         choice = ui.choose("YouTube access", options + [("q", "Back to main menu", "")],
                            default=len(options))
         if choice == "q":
@@ -89,14 +93,18 @@ def run_interactive(args):
             if not selected:
                 return
             login = ["--cookies", selected]
-        elif choice == "3":
+        elif choice in ("3", "4"):
+            label = "Local video" if choice == "3" else "Netscape cookies.txt"
             while True:
-                value = prompt("Local video path [Enter to cancel] >", optional=True)
+                value = prompt(f"{label} path [Enter to cancel] >", optional=True)
                 if not value:
                     return
                 path = Path(value.strip('"').strip("'")).expanduser()
                 if path.is_file():
-                    args = ["clip", str(path.resolve()), *args[2:]]
+                    if choice == "4":
+                        login = ["--cookies-file", str(path.resolve())]
+                    else:
+                        args = ["clip", str(path.resolve()), *args[2:]]
                     break
                 ui.console.print("  File not found.", style=ui.GOLD)
 
