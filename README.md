@@ -63,6 +63,10 @@ uv tool uninstall kinetiq-cli
 
 ![Finding streams in Kinetiq](assets/find_stream.png)
 
+## Architecture
+
+![Architecture diagram](assets/diagram.png)
+
 ## Output files
 
 Saved to `~/Downloads/Kinetiq Outputs/<video title>/`:
