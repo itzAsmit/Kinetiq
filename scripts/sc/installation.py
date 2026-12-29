@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import providers
+from . import ffmpeg_tools, providers
 from .paths import MODELS, VENV_PY
 
 SETUP = Path(__file__).resolve().parents[1] / "setup_env.py"
@@ -54,11 +54,11 @@ def model_ready(name):
         return False
 
 
-def inspect_install():
+def inspect_install(*, repair_ffmpeg=False):
     issues = {}
-    missing = [tool for tool in ("ffmpeg", "ffprobe") if not shutil.which(tool)]
-    if missing:
-        issues["ffmpeg"] = " and ".join(missing)
+    issue = ffmpeg_tools.check(repair=repair_ffmpeg)
+    if issue:
+        issues["ffmpeg"] = issue
     if not any(shutil.which(tool) for tool in ("node", "deno", "bun")):
         issues["node"] = "JavaScript runtime for YouTube (Node.js, Deno or Bun)"
     packages = missing_packages()
@@ -74,6 +74,11 @@ def inspect_install():
 
 
 def install_system(tool):
+    if tool == "ffmpeg" and ffmpeg_tools.IS_MAC:
+        issue = ffmpeg_tools.check(repair=True)
+        if issue:
+            raise OSError(issue)
+        return
     package = {"ffmpeg": "Gyan.FFmpeg", "node": "OpenJS.NodeJS.LTS"}[tool]
     if os.name == "nt" and shutil.which("winget"):
         cmd = ["winget", "install", "--id", package, "--exact", "--source", "winget"]
@@ -139,8 +144,10 @@ def repair(issues):
 def ensure(*, startup):
     from . import terminal as ui
 
+    auto_repair = True
     while True:
-        issues = inspect_install()
+        issues = inspect_install(repair_ffmpeg=auto_repair)
+        auto_repair = False  # Subsequent attempts require choosing Repair.
         if not issues:
             if startup:
                 ui.console.print("  ✓  Installation ready\n", style=ui.MINT)

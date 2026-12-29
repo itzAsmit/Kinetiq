@@ -14,6 +14,7 @@ import urllib.request
 from io import TextIOWrapper
 from pathlib import Path
 
+from sc import ffmpeg_tools
 from sc.installation import PACKAGES, missing_packages, model_ready
 from sc.paths import DATA, OUTPUT, ENV_DIR, VENV, VENV_PY, MODELS
 from sc.providers import installed
@@ -50,14 +51,13 @@ def check_tools():
         missing = True
     else:
         good(f"Python {sys.version.split()[0]}")
-    for tool in ("ffmpeg", "ffprobe"):
-        if shutil.which(tool):
-            good(tool)
-        else:
-            bad(f"{tool} not found",
-                hint("brew install ffmpeg", "winget install Gyan.FFmpeg  (then open a new terminal)",
-                     "sudo apt install ffmpeg"))
-            missing = True
+    issue = ffmpeg_tools.check(repair=True)
+    if issue:
+        bad(issue, hint("Check Homebrew and retry setup.", "winget install Gyan.FFmpeg",
+                        "Install ffmpeg with libass support."))
+        missing = True
+    else:
+        good("ffmpeg with ass captions (libass) and ffprobe")
     if shutil.which("deno") or shutil.which("node") or shutil.which("bun"):
         good("JavaScript runtime (YouTube downloads need one)")
     else:

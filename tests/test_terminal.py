@@ -352,6 +352,7 @@ class TerminalTests(unittest.TestCase):
         self.stack.enter_context(patch.object(brains, "choose", return_value="claude"))
         self.stack.enter_context(patch.object(settings, "load", return_value=settings.DEFAULTS))
         self.stack.enter_context(patch("scripts.sc.common.need"))
+        self.stack.enter_context(patch.object(cli.ffmpeg_tools, "check", return_value=None))
         self.stack.enter_context(patch.object(media, "run", side_effect=check_video))
         return root
 

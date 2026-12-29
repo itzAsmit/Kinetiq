@@ -7,7 +7,7 @@ import time
 from copy import copy
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from . import browsers, providers
+from . import browsers, ffmpeg_tools, providers
 
 AGENT_EXIT = 3
 YOUTUBE_ACCESS_EXIT = 4
@@ -91,10 +91,12 @@ def doctor():
         ui.console.print(f"  {state:<11} {label}", style=ui.MINT if found else
                          ui.MUTED if optional else ui.RED)
 
-    for tool in ("ffmpeg", "ffprobe", "yt-dlp"):
-        found = shutil.which(tool)
-        check(tool, found)
-        ok &= bool(found)
+    issue = ffmpeg_tools.check()
+    check(issue or "ffmpeg with ass captions (libass) and ffprobe", not issue)
+    ok &= not issue
+    found = shutil.which("yt-dlp")
+    check("yt-dlp", found)
+    ok &= bool(found)
     js = shutil.which("deno") or shutil.which("node") or shutil.which("bun")
     check("JavaScript runtime for YouTube", js)
     packages_ready = not installation.missing_packages()
@@ -153,7 +155,10 @@ def main(argv, *, login_retry=False):
         sources = [media.source(s) for s in getattr(opts, "urls", [])]
         if opts.command == "find" or opts.find or any(isinstance(s, str) for s in sources):
             need("yt-dlp", "Run setup first.")
-        need("ffmpeg", "Install ffmpeg (macOS: brew install ffmpeg, Windows: winget install Gyan.FFmpeg).")
+        if opts.command == "clip":
+            issue = ffmpeg_tools.check(repair=True)
+            if issue:
+                raise Problem(f"{issue.rstrip('.')}. Run kinetiq setup for help.")
         cfg = settings.load({
             "search_when": getattr(opts, "when", None), "clips": getattr(opts, "clips", None),
             "layout": getattr(opts, "layout", None), "min_len": getattr(opts, "min_len", None),

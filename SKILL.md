@@ -21,9 +21,9 @@ Clips are saved in `~/Downloads/Kinetiq Outputs/<video title>/`. Repeated titles
 
 1. Run `kinetiq setup` and wait for **READY**. It checks for ffmpeg, a JavaScript runtime (deno or node; YouTube downloads need one) and disk space. It then builds a private Python environment in `~/.kinetiq`, installs Whisper, OpenCV, Pillow and yt-dlp, and downloads two Whisper models (~220 MB) and a face model (0.2 MB).
 2. If something is MISSING, install it the official way, then open a new terminal and run setup again. Ask the user before anything that needs an admin password.
-   - macOS: `brew install ffmpeg deno`
+   - macOS: `brew install ffmpeg-full deno`. Setup and clipping automatically look for Homebrew's full build and install it if FFmpeg, FFprobe or the `ass` caption filter is missing. Kinetiq selects the verified build without editing shell profiles.
    - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
-3. `kinetiq doctor` checks the install at any time.
+3. `kinetiq doctor` checks the install without installing anything. For `No option name near '…ass'` or `No such filter: 'ass'` on macOS, verify `"$(brew --prefix ffmpeg-full)/bin/ffmpeg" -hide_banner -filters | grep -w ass` shows an `ass` video filter. If the installed full build lacks it, run `brew reinstall ffmpeg-full` and check again. Retry the original command if the previous run already exited.
 
 ## 1. What happens to each stream
 

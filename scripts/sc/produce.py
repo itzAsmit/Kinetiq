@@ -1,13 +1,14 @@
 """Build one finished clip: fetch its video, sync it to the stream audio, caption it,
 frame it 9:16, put the title bar on, encode, and save a check image."""
 
+import shutil
 import subprocess
 from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
-from . import frame, listen, media, subs, titlecard
+from . import ffmpeg_tools, frame, listen, media, subs, titlecard
 from .common import Problem, decode, probe, run, say, slug
 
 PAD = 5.0          # extra seconds fetched on each side; trimmed after syncing
@@ -63,6 +64,35 @@ def _encode_args(enc, cfg):
         return ["-c:v", "libx264", "-crf", str(cfg["crf"]), "-preset", cfg["x264_preset"],
                 "-profile:v", "high", "-pix_fmt", "yuv420p"]
     return ["-c:v", enc, "-b:v", "10M", "-maxrate", "14M", "-bufsize", "20M", "-pix_fmt", "yuv420p"]
+
+
+def _encode_with_retry(encode, enc, ctx):
+    """Reuse prepared inputs and captions. Each fallback can run at most once."""
+    retried_captions = False
+    while True:
+        binary = shutil.which("ffmpeg")
+        try:
+            encode(enc)
+            return
+        except Problem as exc:
+            error = str(exc).lower()
+            if ("no such filter" in error or "error parsing a filter" in error
+                    or "error parsing filter" in error or "no option name near" in error):
+                if retried_captions or not (".ass" in error or "ass=" in error or "'ass'" in error):
+                    raise
+                issue = ffmpeg_tools.check(repair=True)
+                if issue:
+                    raise Problem(issue) from exc
+                if shutil.which("ffmpeg") == binary:
+                    raise  # The active binary already supports captions.
+                retried_captions = True
+                say("Switched to FFmpeg with libass. Retrying this clip.", "warn")
+            elif enc != "libx264":
+                say(f"{enc} failed: {exc}. Retrying on CPU for this video.", "warn")
+                ctx["fast"] = False
+                enc = "libx264"
+            else:
+                raise
 
 
 def check_image(clip, length, dest):
@@ -168,15 +198,7 @@ def make(index, pick, ctx, cfg, memory):
              "-r", f"{min(60.0, info['fps']):.3f}", "-c:a", "aac", "-b:a", f"{cfg['audio_kbps']}k",
              "-movflags", "+faststart", dest.name], timeout=3600, cwd=str(clips_dir))
 
-    enc = video_encoder(ctx.get("fast", True))
-    try:
-        encode(enc)
-    except Problem as exc:
-        if enc == "libx264":
-            raise
-        say(f"{enc} failed: {exc}. Retrying on CPU for this video.", "warn")
-        ctx["fast"] = False
-        encode("libx264")
+    _encode_with_retry(encode, video_encoder(ctx.get("fast", True)), ctx)
     # ffmpeg ran inside clips_dir (so the .ass path needs no escaping); move the result out
     produced = clips_dir / dest.name
     produced.replace(dest)

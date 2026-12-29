@@ -10,8 +10,8 @@ Give Kinetiq a topic, a video link, or a local file. It listens locally, finds t
 
 ## What you need
 
-- **FFmpeg + FFprobe** and **Deno or Node.js** (YouTube downloads need a JavaScript runtime)
-  - macOS: `brew install ffmpeg deno`
+- **FFmpeg with the `ass` caption filter (libass) + FFprobe** and **Deno or Node.js** (YouTube downloads need a JavaScript runtime)
+  - macOS: `brew install ffmpeg-full deno`
   - Windows: `winget install Gyan.FFmpeg` and `winget install DenoLand.Deno`
 - **Latest version of Python**
 - **One AI CLI** (optional for search-only or `--brain agent`): **Antigravity CLI (`agy`)**, **Claude Code**, **Codex**, or **OpenCode**
@@ -35,6 +35,22 @@ kinetiq
 *No `uv` or `git`?* Download the repo ZIP from GitHub, extract it, open a terminal in that folder, and run `python scripts/kinetiq.py setup` followed by `python scripts/kinetiq.py` (`python3` on macOS/Linux).
 
 On first launch, Kinetiq checks your tools, builds `~/.kinetiq`, downloads the Whisper and face models, and lets you pick your AI CLI. Use **Repair** if anything is missing.
+
+### macOS caption repair
+
+If a render fails with `No option name near '…ass'` or `No such filter: 'ass'`, FFmpeg may lack caption support. Switching to CPU encoding won't add the missing filter.
+
+On macOS, the menu, **Check & repair**, `kinetiq setup` and `kinetiq clip` check FFmpeg before processing. Kinetiq first tries your current build, then looks for Homebrew's [ffmpeg-full](https://formulae.brew.sh/formula/ffmpeg-full). If the tools or filter are missing, Kinetiq runs `brew install ffmpeg-full` and checks again. It uses the verified build for Kinetiq and its subprocesses without editing your shell profile. If Kinetiq switches builds during rendering, it retries that clip once using the prepared captions.
+
+To check without installing anything, run `kinetiq doctor`. If automatic repair fails, make sure [Homebrew](https://brew.sh/) is on your PATH, then run these commands in Terminal.
+
+```sh
+brew install ffmpeg-full
+"$(brew --prefix ffmpeg-full)/bin/ffmpeg" -hide_banner -filters | grep -w ass
+kinetiq doctor
+```
+
+Look for an `ass` row with `V->V`. If Homebrew says the full build is already installed but the row is missing, try `brew reinstall ffmpeg-full`. For a run that already ended with **No clips saved**, rerun the original link after repair.
 
 ## Updating
 
