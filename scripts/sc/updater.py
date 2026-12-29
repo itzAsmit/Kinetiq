@@ -43,10 +43,6 @@ def _package_version():
             return match.group(1)
     except OSError:
         pass
-    try:
-        return importlib.metadata.version("kinetiq-cli")
-    except importlib.metadata.PackageNotFoundError:
-        pass
     if dist := _dist_info_dir():
         try:
             match = re.search(r'^Version:\s*(\S+)', (dist / "METADATA").read_text(encoding="utf-8"), re.M)
@@ -54,20 +50,24 @@ def _package_version():
                 return match.group(1)
         except OSError:
             pass
-    return None
+    try:
+        return importlib.metadata.version("kinetiq-cli")
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def _direct_url():
-    try:
-        raw = importlib.metadata.distribution("kinetiq-cli").read_text("direct_url.json")
-        return json.loads(raw) if raw else None
-    except (importlib.metadata.PackageNotFoundError, OSError, ValueError):
-        pass
+    # A checkout's egg-info on sys.path can shadow the installed wheel.
     if dist := _dist_info_dir():
         try:
             return json.loads((dist / "direct_url.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+    try:
+        raw = importlib.metadata.distribution("kinetiq-cli").read_text("direct_url.json")
+        return json.loads(raw) if raw else None
+    except (importlib.metadata.PackageNotFoundError, OSError, ValueError):
+        pass
     return None
 
 
@@ -99,10 +99,12 @@ def local_info():
         url = direct.get("url") or ""
         if url.startswith("file://") and "dir_info" in direct:
             local_path = Path(urllib.request.url2pathname(urlsplit(url).path))
-            if (local_path / ".git").exists():
-                return {"version": version, "commit": _git_head(local_path),
-                        "install_kind": "uv_local", "repo_dir": local_path}
-            return {"version": version, "commit": None, "install_kind": "uv_local", "repo_dir": local_path}
+            # The checkout may have moved on since uv built this copy.
+            try:
+                commit = Path(__file__).with_name("revision.txt").read_text(encoding="ascii").strip()
+            except OSError:
+                commit = None
+            return {"version": version, "commit": commit, "install_kind": "uv_local", "repo_dir": local_path}
     return {"version": version, "commit": None, "install_kind": "zip", "repo_dir": None}
 
 
@@ -112,13 +114,15 @@ def _fetch_text(url, headers=None, timeout=3.0):
         return resp.read().decode("utf-8", "replace")
 
 
-def remote_info(timeout=3.0):
+def remote_info(timeout=3.0, *, local_commit=None):
     """Fetch latest main commit SHA and pyproject.toml version from GitHub."""
     commit = version = None
     try:
         sha = _fetch_text(GITHUB_SHA_URL, {"Accept": "application/vnd.github.sha"}, timeout).strip().lower()
         if re.fullmatch(r"[0-9a-f]{40}", sha):
             commit = sha
+            if commit == local_commit:
+                return {"commit": commit, "version": None}
     except (OSError, urllib.error.URLError, ValueError):
         pass
     try:
@@ -142,7 +146,7 @@ def update_command(local):
         return "uv tool upgrade kinetiq-cli"
     if kind == "uv_local":
         if repo_dir and (Path(repo_dir) / ".git").exists():
-            return f'git -C "{repo_dir}" pull --ff-only; uv tool install --force "{repo_dir}"'
+            return f'git -C "{repo_dir}" pull --ff-only; uv tool upgrade --reinstall-package kinetiq-cli kinetiq-cli'
         return f"uv tool install --force {GIT_URL}"
     return f"Download latest ZIP from {REPO_URL}"
 
@@ -167,17 +171,17 @@ def check(*, force=False, timeout=2.5):
     """Compare local installation against GitHub main. Returns None when offline/disabled."""
     if not force and os.environ.get("KINETIQ_NO_UPDATE_CHECK"):
         return None
+    local = local_info()
     remote = None
     if not force:
         cached = _read_cache()
         if cached and time.time() - cached.get("_at", 0) < CHECK_TTL:
             remote = cached
     if remote is None:
-        remote = remote_info(timeout=timeout)
+        remote = remote_info(timeout=timeout, local_commit=local["commit"])
         if not remote:
             return None
         _write_cache({"_at": time.time(), **remote})
-    local = local_info()
     available = False
     if local["commit"] and remote.get("commit"):
         available = local["commit"] != remote["commit"]
@@ -195,8 +199,15 @@ def check(*, force=False, timeout=2.5):
     }
 
 
-def _in_uv_tool():
-    return "uv" in Path(sys.executable).parts and "kinetiq-cli" in Path(sys.executable).parts
+def check_on_launch():
+    """Always fetch fresh data on launch unless the user explicitly opted out."""
+    if os.environ.get("KINETIQ_NO_UPDATE_CHECK"):
+        return None
+    try:
+        return check(force=True, timeout=2.5)
+    except Exception:
+        # A failed optional check must never prevent starting the CLI.
+        return None
 
 
 def run_update():
@@ -214,31 +225,49 @@ def run_update():
         print(f"Update available: v{info['remote_version']} (installed: v{info['local_version'] or '?'})")
     else:
         print("A Kinetiq update is available.")
+    return apply_update(info)
 
+
+def _upgrade_after_exit(command):
+    # uv can't replace the running Windows entry point. Only fixed uv
+    # arguments go into PowerShell, never the user's checkout path.
+    script = f"""
+        Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 250
+        {" ".join(command)}
+        if ($LASTEXITCODE -eq 0) {{ Write-Host 'Updated! Run kinetiq again.' }}
+        else {{ Write-Error 'Update failed. Run kinetiq update to retry.' }}
+    """
+    subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])
+    print("Kinetiq is closing to finish the update. Wait for uv to finish before restarting.")
+
+
+def apply_update(info):
+    """Apply the result already shown to the user without checking GitHub twice."""
     kind = info["install_kind"]
     repo_dir = info["repo_dir"]
-    if kind == "git" and repo_dir:
-        res = subprocess.run(["git", "-C", repo_dir, "pull", "--quiet", "--ff-only"])
-        if res.returncode == 0:
-            CACHE_FILE.unlink(missing_ok=True)
-            print("Updated! Restart Kinetiq if running.")
-        return res.returncode
-    if kind in ("uv_git", "uv_local"):
-        if os.name == "nt" and _in_uv_tool():
-            print("Windows cannot overwrite kinetiq.exe while it is running.")
-            print(f"Run this command to update:\n  {info['update_cmd']}")
-            return 0
-        if kind == "uv_git":
-            res = subprocess.run(["uv", "tool", "upgrade", "--quiet", "kinetiq-cli"])
-        elif repo_dir and (Path(repo_dir) / ".git").exists():
-            res = subprocess.run(["git", "-C", repo_dir, "pull", "--quiet", "--ff-only"])
-            if res.returncode == 0:
-                res = subprocess.run(["uv", "tool", "install", "--quiet", "--force", repo_dir])
-        else:
-            res = subprocess.run(["uv", "tool", "install", "--quiet", "--force", GIT_URL])
-        if res.returncode == 0:
-            CACHE_FILE.unlink(missing_ok=True)
-            print("Updated!")
-        return res.returncode
-    print(f"Download the latest release from {REPO_URL}")
+    if kind not in ("git", "uv_git", "uv_local"):
+        print(f"Download the latest release from {REPO_URL}")
+        return 0
+    checkout = repo_dir and (Path(repo_dir) / ".git").exists()
+    try:
+        if kind == "git" or checkout:
+            subprocess.run(["git", "-C", repo_dir, "pull", "--quiet", "--ff-only"], check=True)
+        if kind in ("uv_git", "uv_local"):
+            if kind == "uv_local" and not checkout:
+                command = ["uv", "tool", "install", "--force", GIT_URL]
+            else:
+                command = ["uv", "tool", "upgrade", "--reinstall-package", "kinetiq-cli", "kinetiq-cli"]
+            if sys.platform == "win32":
+                _upgrade_after_exit(command)
+                return 0
+            subprocess.run(command, check=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"Update failed: {exc}", file=sys.stderr)
+        return 1
+    try:
+        CACHE_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+    print("Updated! Run kinetiq again.")
     return 0

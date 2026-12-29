@@ -54,10 +54,16 @@ Look for an `ass` row with `V->V`. If Homebrew says the full build is already in
 
 ## Updating
 
-Kinetiq automatically notifies you on launch when a newer version is available on GitHub. To update:
+Every time you run `kinetiq` with no arguments, it checks GitHub for updates. If you're up to date or GitHub is unreachable, Kinetiq opens normally. When an update is available, choose one of these options.
+
+1. **Update** installs the latest changes. On Windows, wait for the update to finish after Kinetiq closes, then run `kinetiq` again. ZIP users get a download link.
+2. **Repair** checks the current installation, offers to fix missing tools, and continues to the main menu when ready.
+3. **Quit** exits without installing anything.
+
+To check and update directly, run
 
 ```sh
-uv tool upgrade kinetiq-cli
+kinetiq update
 ```
 
 ## Uninstall

@@ -812,6 +812,83 @@ class TerminalTests(unittest.TestCase):
         self.assertIn("agy login", text)
         self.assertIn("restart Kinetiq", text)
 
+    def test_launch_checks_again_even_after_a_cached_match(self):
+        cache = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "update.json"
+        local = dict(version="0.4.3", commit="1" * 40, install_kind="uv_git", repo_dir=None)
+        os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
+        with patch.object(updater, "CACHE_FILE", cache), patch.object(
+                updater, "local_info", return_value=local), patch.object(
+                updater, "_fetch_text", side_effect=["1" * 40, "2" * 40, 'version = "0.4.3"']) as fetch:
+            self.assertFalse(updater.check_on_launch()["available"])
+            self.assertEqual(fetch.call_count, 1)
+            self.assertTrue(updater.check_on_launch()["available"])
+            self.assertEqual(fetch.call_count, 3)
+
+    def test_launch_update_menu(self):
+        self.stack.enter_context(patch.dict(sys.modules, {"sc": sc}))
+        info = dict(available=True, local_version="0.4.3", remote_version="0.5.0")
+        for key in ("1", "2", "3"):
+            with self.subTest(key=key), patch.object(updater, "check_on_launch", return_value=info) as check, \
+                    patch.object(updater, "apply_update", return_value=0) as apply, \
+                    patch.object(installation, "ensure", return_value=True) as ensure, \
+                    patch.object(ui, "provider", return_value=None), \
+                    patch.object(ui, "choose", side_effect=[key, "q"]) as choose:
+                self.assertEqual(kinetiq.menu(), 0)
+                check.assert_called_once()
+                choices = choose.call_args_list[0].args[1]
+                self.assertEqual([(k, label) for k, label, _ in choices],
+                                 [("1", "Update"), ("2", "Repair"), ("3", "Quit")])
+                self.assertIn("v0.5.0", choose.call_args_list[0].args[0])
+                if key == "1":
+                    apply.assert_called_once_with(info)
+                else:
+                    apply.assert_not_called()
+                if key == "2":
+                    ensure.assert_called_once_with(startup=True)
+                    self.assertIs(choose.call_args.args[1], ui.ACTIONS)
+                else:
+                    ensure.assert_not_called()
+                    choose.assert_called_once()
+
+    def test_launch_current_or_offline_goes_straight_to_main_menu(self):
+        os.environ.pop("KINETIQ_NO_UPDATE_CHECK", None)
+        self.stack.enter_context(patch.dict(sys.modules, {"sc": sc}))
+        for result in ({"available": False}, None, TimeoutError()):
+            with self.subTest(result=result), patch.object(updater, "check", side_effect=[result]), \
+                    patch.object(installation, "ensure", return_value=True), \
+                    patch.object(ui, "provider", return_value=None), \
+                    patch.object(ui, "choose", return_value="q") as choose:
+                self.assertEqual(kinetiq.menu(), 0)
+                choose.assert_called_once()
+                self.assertIs(choose.call_args.args[1], ui.ACTIONS)
+
+    def test_local_wheel_uses_its_built_revision(self):
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        checkout = root / "repo"
+        (checkout / ".git").mkdir(parents=True)
+        module = root / "kinetiq_cli" / "sc" / "updater.py"
+        module.parent.mkdir(parents=True)
+        module.with_name("revision.txt").write_text("1" * 40)
+        direct = dict(url=checkout.as_uri(), dir_info={})
+        with patch.object(updater, "__file__", str(module)), patch.object(
+                updater, "_direct_url", return_value=direct), patch.object(updater, "_git_head") as head:
+            info = updater.local_info()
+        self.assertEqual(info["commit"], "1" * 40)
+        self.assertEqual(info["repo_dir"], checkout)
+        head.assert_not_called()
+
+    def test_windows_local_update_pulls_then_defers_uv_until_exit(self):
+        repo = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        (repo / ".git").mkdir()
+        with patch.object(sys, "platform", "win32"), patch.object(
+                updater.subprocess, "run") as run, patch.object(
+                updater.subprocess, "Popen") as launch, patch.object(sys, "stdout", self.output):
+            self.assertEqual(updater.apply_update(dict(install_kind="uv_local", repo_dir=str(repo))), 0)
+        run.assert_called_once_with(["git", "-C", str(repo), "pull", "--quiet", "--ff-only"], check=True)
+        script = launch.call_args.args[0][-1]
+        self.assertLess(script.index(f"Wait-Process -Id {os.getpid()}"), script.index("uv tool upgrade"))
+        self.assertNotIn(str(repo), script)
+
     def test_update_check_detects_new_commit_and_caches(self):
         cache = Path(self.stack.enter_context(tempfile.TemporaryDirectory())) / "update.json"
         local = {"version": "0.4.3", "commit": "1" * 40, "install_kind": "uv_git", "repo_dir": None}
